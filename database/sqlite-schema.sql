@@ -1,0 +1,15 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)));
+CREATE TABLE roles(user_id INTEGER NOT NULL REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('student','lecturer','registrar','auditor','admin')), PRIMARY KEY(user_id,role));
+CREATE TABLE lecturers(user_id INTEGER PRIMARY KEY REFERENCES users(id), name TEXT NOT NULL, email TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '');
+CREATE TABLE students(id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE REFERENCES users(id), name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', major TEXT NOT NULL DEFAULT '', faculty TEXT NOT NULL DEFAULT '');
+CREATE TABLE courses(id INTEGER PRIMARY KEY, name TEXT NOT NULL, lecturer_id INTEGER NOT NULL REFERENCES users(id), code TEXT NOT NULL DEFAULT '', credits INTEGER NOT NULL DEFAULT 3);
+CREATE TABLE enrollments(student_id INTEGER REFERENCES students(id), course_id INTEGER REFERENCES courses(id), grade REAL CHECK(grade BETWEEN 0 AND 10), PRIMARY KEY(student_id,course_id));
+CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), csrf TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE audit(id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), actor TEXT NOT NULL, event TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL, details TEXT NOT NULL DEFAULT '');
+CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;
+CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;
+CREATE TABLE progress_marks(student_id INTEGER NOT NULL,course_id INTEGER NOT NULL,mark1 REAL CHECK(mark1 BETWEEN 0 AND 10),mark2 REAL CHECK(mark2 BETWEEN 0 AND 10),PRIMARY KEY(student_id,course_id),FOREIGN KEY(student_id,course_id) REFERENCES enrollments(student_id,course_id));
+CREATE TABLE attendance(student_id INTEGER NOT NULL,course_id INTEGER NOT NULL,lesson_date TEXT NOT NULL,week INTEGER NOT NULL CHECK(week BETWEEN 1 AND 52),status TEXT NOT NULL CHECK(status IN ('present','absent')),PRIMARY KEY(student_id,course_id,lesson_date),FOREIGN KEY(student_id,course_id) REFERENCES enrollments(student_id,course_id));
+CREATE TABLE final_exam(student_id INTEGER NOT NULL,course_id INTEGER NOT NULL,score REAL NOT NULL CHECK(score BETWEEN 0 AND 10),PRIMARY KEY(student_id,course_id),FOREIGN KEY(student_id,course_id) REFERENCES enrollments(student_id,course_id));
+CREATE TABLE homework_marks(student_id INTEGER NOT NULL,course_id INTEGER NOT NULL,score REAL NOT NULL CHECK(score BETWEEN 0 AND 10),PRIMARY KEY(student_id,course_id),FOREIGN KEY(student_id,course_id) REFERENCES enrollments(student_id,course_id));

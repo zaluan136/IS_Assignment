@@ -14,7 +14,7 @@ def initialize(path, password):
     if len(password) < 8: raise SystemExit('Demo password must have at least 8 characters.')
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
-    db.executescript((ROOT/'database/schema.sql').read_text())
+    db.executescript((ROOT/'database/sqlite-schema.sql').read_text())
     for uid, name in enumerate(('SV01','SV02','GV01','GVU01','KT01','QT01','GV02','SV03'), 1):
         db.execute('INSERT INTO users(id,username,password_hash) VALUES(?,?,?)',(uid,name,hash_password(password)))
     db.execute("INSERT INTO roles VALUES(7,'lecturer')")

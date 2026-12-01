@@ -1,52 +1,109 @@
-# University Records — secure access-control assignment
+# HỆ THỐNG QUẢN LÝ HỒ SƠ SINH VIÊN
 
-Educational Python 3.10+ reference implementation; no external packages required. Ask the instructor to approve the stack. Do not use real personal data or expose the development server to the Internet.
+Đồ án mẫu về xác thực, phân quyền và kiểm thử bảo mật. Ứng dụng web viết bằng Python 3.10 trở lên, dùng PostgreSQL. Hãy xin giảng viên duyệt công nghệ nếu cần. Dữ liệu cá nhân, số điện thoại và tài khoản trong dự án là dữ liệu minh họa.
 
-## Run
+## 1. Cài đặt trên Windows
 
-In Linux/macOS, from the project directory:
+1. Cài **Python 3.10+** và chọn tùy chọn thêm Python vào PATH.
+2. Cài **PostgreSQL 15 hoặc 16** cùng pgAdmin. Ghi nhớ mật khẩu của tài khoản quản trị PostgreSQL do bạn đặt khi cài.
+3. Mở pgAdmin, kết nối PostgreSQL, tạo một cơ sở dữ liệu mới tên `university`. Database này phải trống; không dùng database đang chứa dữ liệu khác.
+4. Tải mã nguồn, mở thư mục dự án trong VS Code. Mở Terminal và chọn **PowerShell**.
+5. Cài thư viện Python:
 
-```sh
-export DEMO_PASSWORD='@Test123'
-python3 source/init_db.py
-python3 source/app.py
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-Windows PowerShell: `$env:DEMO_PASSWORD='@Test123'`, then run `python source/init_db.py` and `python source/app.py`. Open http://127.0.0.1:8088. All demo accounts share the chosen demo password; never reuse it. Set it to at least 8 characters. To reset, stop the server and delete `data/app.db` before initializing again. The database and environment settings must not be committed.
+## 2. Tạo database và tài khoản ứng dụng
 
-| Username | Role | Scope |
-| --- | --- | --- |
-| SV01 | Student — Lý Gia Luân | Own record |
-| SV02 | Student — Phạm Thành Nhân | Own record |
-| SV03 | Student — Huỳnh Quốc Vương | Own record |
-| GV01 | Lecturer — Huỳnh Thị A | Assigned course 1 |
-| GV02 | Lecturer — Nguyễn Văn B | Assigned course 2 |
-| GVU01 | Registrar | Records and enrollment |
-| KT01 | Auditor | Audit and role configuration |
-| QT01 | Administrator | Accounts and roles |
+Các biến dưới đây là ví dụ cho PostgreSQL chạy trên máy của bạn. Thay `MAT_KHAU_POSTGRES` bằng mật khẩu tài khoản `postgres` đã đặt khi cài PostgreSQL. `APP_DB_PASSWORD` là mật khẩu riêng cho tài khoản cơ sở dữ liệu `university_app`, phải dài ít nhất 12 ký tự; chọn mật khẩu khác với mật khẩu đăng nhập ứng dụng. Để dễ cấu hình URL, nên dùng chữ và số; nếu dùng ký tự đặc biệt trong URL phải mã hóa URL đúng cách. **Không đưa mật khẩu thật lên GitHub.**
 
-Students can update their own email; an administrator can update student or lecturer email through the administration page. A registrar can create students and enroll them. A lecturer may change grades only in assigned courses. Admins can create/disable users and assign/remove roles. Admin does not imply access to grades. Multiple roles combine scoped permissions. Auditor can view audit events and role assignments.
-
-## Tests
-
-```sh
-python3 -m unittest discover -s tests -v
+```powershell
+$env:DATABASE_OWNER_URL="postgresql://postgres:MAT_KHAU_POSTGRES@localhost:5432/university"
+$env:APP_DB_PASSWORD="MatKhauDatabaseDaiHon12KyTu"
 ```
 
-The test suite contains the 20 required scenarios and seven additional scenarios, using an isolated temporary database. Read test names and assertions for preconditions, actions and expected results. Capture your own run output and screenshots as evidence.
+Chọn một trong hai cách sau:
 
-## Security limitations
+### Cách A: chuyển dữ liệu SQLite đang có
 
-This is an educational prototype. SQLite has no database-user privilege model and an actor with write access to the database can remove the audit triggers. For full database least privilege and stronger audit integrity, use a server database with separate restricted application and audit accounts, protected credentials, and independently controlled append-only logs. The development server is not a production server. Use TLS, a production WSGI server and `COOKIE_SECURE=1` in deployment. MFA, rate limiting, encryption at rest, login CSRF protection and strict role-conflict controls are not implemented. The application has no course-management or enrollment-removal UI. These limitations should be described in the report; do not use the system for real academic records.
+Dừng ứng dụng cũ trước. Sao lưu tệp cũ rồi chạy lệnh chuyển; nếu bạn dùng mật khẩu/tên tài khoản khác trước đó, chúng vẫn được giữ. Lệnh chỉ **đọc** bản sao SQLite, không xóa tệp cũ. Phiên đăng nhập cũ không được chuyển.
 
-## Assignment submission
+```powershell
+Copy-Item data/app.db data/app.db.backup
+.\.venv\Scripts\python source/setup_postgres.py --sqlite data/app.db.backup
+```
 
-Prepare your own 5–10 page report, screenshots, individual contribution statements, and video. Do not fabricate evidence, commits, group contributions, or instructor approval. See `SECURITY_DESIGN.md` and `TEST_PLAN.md` for starting notes.
+Nếu database cũ chưa có các bảng điểm quá trình hoặc điểm danh, script vẫn tạo bảng PostgreSQL mới và để trống những phần chưa có. Nếu dữ liệu SQLite cũ chưa có tên giảng viên hoặc thông tin mẫu đã được cập nhật ở các phiên trước, cần bổ sung sau khi chuyển; không chạy các script SQLite cũ với PostgreSQL.
 
-## Giao diện tiếng Việt
+### Cách B: tạo dữ liệu demo mới
 
-Các tệp giao diện nằm trong `static/style.css` và `static/app.js`. Để hiển thị đúng ảnh trường và logo, đặt ảnh trường dạng JPEG tại `static/campus.jpg`, logo gốc dạng PNG tại `static/logo.png`; nếu chưa có tệp, trang sử dụng nền đỏ và chữ TDTU thay thế. Logo được lấy từ trang Đại học Tôn Đức Thắng. Ảnh trường chưa đi kèm; thêm tệp campus.jpg theo hướng dẫn ở trên. Giao diện tuân theo quyền đã cấp ở máy chủ; thanh điều hướng chỉ hiển thị chức năng có liên quan đến vai trò.
+Chỉ dùng cách này nếu bạn không cần chuyển dữ liệu cũ. Các tài khoản demo nhận mật khẩu do bạn đặt trong `DEMO_PASSWORD` khi khởi tạo. Mật khẩu `@Test123` là ví dụ theo yêu cầu của nhóm, chỉ dùng để demo cục bộ.
 
-### Update sample profiles and courses in an existing database
+```powershell
+$env:DEMO_PASSWORD="@Test123"
+.\.venv\Scripts\python source/setup_postgres.py
+```
 
-Back up `data/app.db` first, then run `python source/update_demo_accounts.py` followed by `python source/update_sample_data.py`. The latter stops without committing if course IDs are occupied by different courses or a sample enrollment contains an edited nonmatching grade. Sample phone numbers and email addresses are fictional; the shared sample password is for local demos only.
+Script chỉ khởi tạo trên database trống và sẽ dừng nếu tài khoản PostgreSQL `university_app` đã tồn tại, để tránh thay đổi tài khoản có sẵn. Nếu bạn cần làm lại, hãy tạo một PostgreSQL instance/database dành riêng cho bài, không xóa dữ liệu cũ khi chưa sao lưu.
+
+## 3. Chạy ứng dụng
+
+Tạo URL cho tài khoản ứng dụng bằng **đúng mật khẩu `APP_DB_PASSWORD` đã đặt ở bước 2**. Ứng dụng chỉ dùng `DATABASE_URL`; không cần cung cấp mật khẩu tài khoản quản trị PostgreSQL khi chạy web. Sau khi thiết lập xong, có thể xóa hai biến quản trị khỏi phiên PowerShell bằng `Remove-Item Env:DATABASE_OWNER_URL, Env:APP_DB_PASSWORD -ErrorAction SilentlyContinue`.
+
+```powershell
+$env:DATABASE_URL="postgresql://university_app:MatKhauDatabaseDaiHon12KyTu@localhost:5432/university"
+.\.venv\Scripts\python source/app.py
+```
+
+Mở <http://127.0.0.1:8088>. Để dừng, bấm vào Terminal đang chạy rồi nhấn `Ctrl + C`. Trong lần mở PowerShell mới, cần đặt lại `DATABASE_URL` trước khi chạy; không cần khởi tạo hoặc chuyển database lần nữa.
+
+| Mã đăng nhập | Tài khoản demo mới |
+| --- | --- |
+| `SV01` | Lý Gia Luân — sinh viên |
+| `SV02` | Phạm Thành Nhân — sinh viên |
+| `SV03` | Huỳnh Quốc Vương — sinh viên |
+| `GV01` | Huỳnh Thị A — giảng viên |
+| `GV02` | Nguyễn Văn B — giảng viên |
+| `GVU01` | Giáo vụ |
+| `KT01` | Kiểm toán bảo mật |
+| `QT01` | Quản trị hệ thống |
+
+Khi **chuyển SQLite**, tên và mật khẩu đăng nhập là những gì đã có trong SQLite; chúng không bị đặt lại thành danh sách trên. Nếu tạo demo mới, mật khẩu là giá trị bạn đặt ở `DEMO_PASSWORD`.
+
+## 4. Kiểm thử
+
+Chỉ chạy kiểm thử trên **database bản sao dùng riêng**, vì kiểm thử có thay đổi tài khoản, điểm và đăng ký học. Không chạy trên database nhóm đang dùng. Tạo bản sao `university_test` từ database mẫu `university` trong pgAdmin/PostgreSQL, sau khi đóng các kết nối tới database mẫu. Ví dụ trong Query Tool kết nối tới database `postgres`:
+
+```sql
+CREATE DATABASE university_test TEMPLATE university;
+```
+
+Đặt hai URL cùng trỏ tới **university_test**; một URL dùng tài khoản ứng dụng, một URL dùng tài khoản chủ sở hữu cho bước chuẩn bị dữ liệu kiểm thử. Bộ kiểm thử từ chối tên database không kết thúc bằng `_test`. Nó đặt lại mật khẩu của các tài khoản **trong database kiểm thử** và thay đổi dữ liệu tại đó.
+
+```powershell
+$env:TEST_DATABASE_URL="postgresql://university_app:MatKhauDatabaseDaiHon12KyTu@localhost:5432/university_test"
+$env:TEST_OWNER_URL="postgresql://postgres:MAT_KHAU_POSTGRES@localhost:5432/university_test"
+.\.venv\Scripts\python -m unittest discover -s tests -v
+```
+
+Để chạy lại từ đầu, dùng một bản sao kiểm thử mới. Không dùng `university` làm database kiểm thử. Xem `TEST_PLAN.md` để đối chiếu từng trường hợp và thu thập bằng chứng.
+
+## 5. Quyền và bảo mật
+
+Tài khoản PostgreSQL `university_app` không sở hữu bảng, không có quyền tạo bảng, không được `UPDATE`, `DELETE` hoặc `TRUNCATE` bảng nhật ký. Ứng dụng dùng truy vấn tham số và kiểm tra quyền ở server; sinh viên chỉ được xem và cập nhật liên hệ của mình, giảng viên chỉ sửa điểm ở môn được phân công. Xem `SECURITY_DESIGN.md` để biết chi tiết và các giới hạn còn lại.
+
+Ứng dụng vẫn là **bản phục vụ bài tập**, không dùng dữ liệu thật và không đưa máy chủ phát triển ra Internet. Chưa có MFA, giới hạn số lần đăng nhập sai, lưu nhật ký độc lập, phục hồi mật khẩu hay triển khai HTTPS hoàn chỉnh. Tài khoản chủ sở hữu database vẫn có thể can thiệp dữ liệu; quyền của ứng dụng không ngăn được quản trị viên PostgreSQL.
+
+## 6. Cấu trúc dự án
+
+- `source/app.py`: giao diện và xử lý yêu cầu.
+- `source/db.py`: kết nối PostgreSQL bằng tài khoản ứng dụng.
+- `source/setup_postgres.py`: tạo cấu trúc, phân quyền và sao chép từ SQLite.
+- `database/schema.sql`, `database/postgres-schema.sql`: cấu trúc PostgreSQL và ràng buộc.
+- `database/sqlite-schema.sql`, `database/seed-data.sql`: cấu trúc SQLite cũ dùng để khởi tạo demo và chuyển đổi.
+- `tests/`: kiểm thử bảo mật có thể chạy lại.
+- `static/`: CSS, JavaScript, logo; có thể đặt ảnh trường vào `static/campus.jpg`.
+
+Bài nộp còn cần báo cáo PDF 5–10 trang, ảnh bằng chứng của nhóm, bảng đóng góp cá nhân, lịch sử commit thực tế và video tối đa 8 phút. Không dùng kết quả mẫu hoặc ảnh minh họa để giả làm bằng chứng đã thực hiện.

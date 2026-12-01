@@ -1,4 +1,5 @@
-import io, sqlite3, sys, tempfile, unittest
+import io, sqlite3, sys, tempfile, unittest, os
+import psycopg
 from pathlib import Path
 from urllib.parse import urlencode
 ROOT=Path(__file__).resolve().parent.parent
@@ -8,10 +9,19 @@ import init_db, app
 class SecurityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp=tempfile.TemporaryDirectory(); app.DB_PATH=str(Path(cls.tmp.name)/'test.db')
-        init_db.initialize(app.DB_PATH,'Example-Password-2026')
+        dsn=os.environ.get('TEST_DATABASE_URL')
+        if not dsn: raise unittest.SkipTest('Set TEST_DATABASE_URL to an isolated disposable database ending in _test')
+        from psycopg.conninfo import conninfo_to_dict
+        test_name=conninfo_to_dict(dsn).get('dbname','')
+        owner_dsn=os.environ.get('TEST_OWNER_URL')
+        if not test_name.endswith('_test') or not owner_dsn or conninfo_to_dict(owner_dsn).get('dbname') != test_name:
+            raise RuntimeError('Both test URLs must target the same disposable database ending in _test')
+        os.environ['DATABASE_URL']=dsn
+        with psycopg.connect(owner_dsn) as db:
+            for (uid,) in db.execute('SELECT id FROM users').fetchall():
+                db.execute('UPDATE users SET password_hash=%s WHERE id=%s',(init_db.hash_password('Example-Password-2026'),uid))
     @classmethod
-    def tearDownClass(cls): cls.tmp.cleanup()
+    def tearDownClass(cls): pass
     def request(self,path,method='GET',data=None,cookie=''):
         body=urlencode(data or {}).encode(); result={}
         env={'REQUEST_METHOD':method,'PATH_INFO':path,'CONTENT_LENGTH':str(len(body)),'wsgi.input':io.BytesIO(body),'HTTP_COOKIE':cookie}
@@ -30,7 +40,7 @@ class SecurityTests(unittest.TestCase):
     def test_00_sample_data(self):
         with app.connect() as db:
             totals=db.execute('SELECT student_id, SUM(grade) FROM enrollments GROUP BY student_id ORDER BY student_id').fetchall()
-            self.assertEqual([tuple(row) for row in totals],[(1,32.0),(2,32.0),(3,32.0)])
+            self.assertEqual([(row[0],row[1]) for row in totals],[(1,32.0),(2,32.0),(3,32.0)])
             self.assertEqual(db.execute('SELECT COUNT(*) FROM courses WHERE lecturer_id IN (3,7)').fetchone()[0],4)
     def test_email_admin_only(self):
         _,student,st=self.login('SV01'); _,teacher,tt=self.login('GV01'); _,admin,at=self.login('QT01')
@@ -65,7 +75,7 @@ class SecurityTests(unittest.TestCase):
         self.assertIn('Cuối kỳ',self.request('/courses/1',cookie=student)['body'])
         with app.connect() as db: self.assertEqual(db.execute('SELECT score FROM final_exam WHERE student_id=1 AND course_id=1').fetchone()[0],8.5)
     def test_weighted_total(self):
-        with app.connect() as db: db.execute('DELETE FROM attendance WHERE student_id=1 AND course_id=1')
+        with psycopg.connect(os.environ['TEST_OWNER_URL']) as db: db.execute('DELETE FROM attendance WHERE student_id=1 AND course_id=1')
         _,c,t=self.login('GV01'); common={'student_id':1,'course_id':1}
         self.assertEqual(self.post('/attendance',c,t,**common,lesson_date='2026-02-01',week=1,status='present')['status'],303)
         self.assertEqual(self.post('/attendance',c,t,**common,lesson_date='2026-02-08',week=2,status='absent')['status'],303)
@@ -74,6 +84,10 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(self.post('/final-exam',c,t,**common,score=7)['status'],303)
         with app.connect() as db: self.assertEqual(app.computed_grade(db,1,1),7.0)
         _,student,_=self.login('SV01'); self.assertIn('7.0',self.request('/courses/1',cookie=student)['body'])
+    def test_database_least_privilege(self):
+        for statement in ('UPDATE audit SET result=\'changed\'', 'DELETE FROM audit', 'TRUNCATE audit', 'DROP TABLE audit'):
+            with self.assertRaises(psycopg.Error):
+                with app.connect() as db: db.execute(statement)
     def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
     def test_02_wrong_password_generic(self):
         a=self.login('SV01','wrong')[0]; b=self.login('unknown','wrong')[0]
@@ -101,7 +115,10 @@ class SecurityTests(unittest.TestCase):
     def test_11_unassigned_grade_unchanged(self):
         before=self.grade(); _,c,t=self.login('GV01'); self.assertEqual(self.post('/grade',c,t,student_id=2,course_id=2,grade=1)['status'],403); self.assertEqual(before,self.grade())
     def test_12_registrar_enroll(self):
-        with app.connect() as db: db.execute('DELETE FROM enrollments WHERE student_id=1 AND course_id=2')
+        with psycopg.connect(os.environ['TEST_OWNER_URL']) as db:
+            for table in ('progress_marks','attendance','final_exam','homework_marks'):
+                db.execute('DELETE FROM '+table+' WHERE student_id=1 AND course_id=2')
+            db.execute('DELETE FROM enrollments WHERE student_id=1 AND course_id=2')
         _,c,t=self.login('GVU01'); self.assertEqual(self.post('/enroll',c,t,student_id=1,course_id=2)['status'],303)
     def test_13_registrar_grade_denied(self):
         _,c,t=self.login('GVU01'); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=2)['status'],403)
@@ -125,7 +142,7 @@ class SecurityTests(unittest.TestCase):
         _,c,_=self.login('GV01'); self.assertEqual(self.post('/grade',c,'wrong',student_id=1,course_id=1,grade=1)['status'],403)
     def test_22_audit_append_only(self):
         with app.connect() as db:
-            with self.assertRaises(sqlite3.IntegrityError): db.execute('DELETE FROM audit')
+            with self.assertRaises(psycopg.Error): db.execute('DELETE FROM audit')
     def test_23_invalid_grade(self):
         _,c,t=self.login('GV01'); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=11)['status'],400)
     def test_24_disabled_session_revoked(self):

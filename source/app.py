@@ -7,6 +7,8 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 from init_db import hash_password
+from db import connect_postgres, table_exists, columns as db_columns
+import psycopg
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get('APP_DB', str(ROOT/'data/app.db'))
@@ -22,8 +24,7 @@ def verify_password(password, encoded):
     except (ValueError, TypeError): return False
 
 def connect():
-    db = sqlite3.connect(DB_PATH, timeout=5); db.row_factory=sqlite3.Row
-    db.execute('PRAGMA foreign_keys=ON'); return db
+    return connect_postgres()
 
 def audit(db, actor, event, target, result, details=''):
     db.execute('INSERT INTO audit(actor,event,target,result,details) VALUES(?,?,?,?,?)',(str(actor),event,target,result,details))
@@ -32,7 +33,7 @@ def computed_grade(db, sid, cid):
     """Return weighted total only when all components and attendance exist."""
     required=('attendance','progress_marks','homework_marks','final_exam')
     for table_name in required:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table_name,)).fetchone(): return None
+        if not table_exists(db,table_name): return None
     a=db.execute("SELECT COUNT(*) AS total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) AS present FROM attendance WHERE student_id=? AND course_id=?",(sid,cid)).fetchone()
     middle=db.execute('SELECT mark2 FROM progress_marks WHERE student_id=? AND course_id=?',(sid,cid)).fetchone()
     homework=db.execute('SELECT score FROM homework_marks WHERE student_id=? AND course_id=?',(sid,cid)).fetchone()
@@ -129,7 +130,7 @@ def application(env, start_response):
             profile=db.execute('SELECT name FROM students WHERE user_id=?',(uid,)).fetchone()
             if profile: display_name=profile['name']
         lecturer=None
-        if 'lecturer' in roles and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lecturers'").fetchone():
+        if 'lecturer' in roles and table_exists(db,'lecturers'):
             lecturer=db.execute('SELECT * FROM lecturers WHERE user_id=?',(uid,)).fetchone()
             if lecturer: display_name=lecturer['name']
         ui_context.set({'user':user,'display_name':display_name,'roles':roles,'csrf':csrf,'path':path})
@@ -152,21 +153,21 @@ def application(env, start_response):
             if 'student' in roles:
                 student=db.execute('SELECT * FROM students WHERE user_id=?',(uid,)).fetchone()
                 if student:
-                    has_new='code' in {row['name'] for row in db.execute('PRAGMA table_info(courses)')}
+                    has_new='code' in db_columns(db,'courses')
                     enrollments=db.execute('SELECT '+('c.code,c.name,c.credits,e.grade' if has_new else 'c.id,c.name,e.grade')+' FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(student['id'],)).fetchall()
-                    if has_new and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='homework_marks'").fetchone():
+                    if has_new and table_exists(db,'homework_marks'):
                         by_code={r['code']:r['id'] for r in db.execute('SELECT id,code FROM courses')}
                         enrollments=[dict(r,grade=computed_grade(db,student['id'],by_code[r['code']])) for r in enrollments]
                     panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+esc(user)+'</p>'+('<p>Ngành: '+esc(student['major'])+'<br>Khoa: '+esc(student['faculty'])+'</p>' if 'major' in student.keys() else '')+'<span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p>'+('<p>Số điện thoại: '+esc(student['phone'])+'</p>' if 'phone' in student.keys() else '')+'<a class="outline-button" href="/students/'+str(student['id'])+'">'+icon('edit')+' Cập nhật liên hệ</a></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['code','name','credits','grade'] if has_new else ['id','name','grade']))
                 else: panels.append('<div class="panel">Tài khoản chưa được liên kết với hồ sơ sinh viên.</div>')
             if 'lecturer' in roles:
-                has_code='code' in {row['name'] for row in db.execute('PRAGMA table_info(courses)')}
+                has_code='code' in db_columns(db,'courses')
                 courses=db.execute('SELECT id,name'+(',code,credits' if has_code else '')+' FROM courses WHERE lecturer_id=? ORDER BY id',(uid,)).fetchall()
                 cards=''.join('<a class="course-link '+('selected' if index==0 else '')+'" href="/courses/'+str(c['id'])+'"><strong>'+esc(c['code'] if has_code else c['id'])+' — '+esc(c['name'])+'</strong><span>'+((str(c['credits'])+' tín chỉ') if has_code else 'Học phần được phân công')+'</span></a>' for index,c in enumerate(courses))
                 roster=[]
                 if courses:
                     roster=db.execute('SELECT s.id,s.name,u.username,e.grade FROM students s JOIN users u ON u.id=s.user_id JOIN enrollments e ON e.student_id=s.id WHERE e.course_id=? ORDER BY s.id',(courses[0]['id'],)).fetchall()
-                if courses and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='homework_marks'").fetchone():
+                if courses and table_exists(db,'homework_marks'):
                     roster=[dict(r,grade=computed_grade(db,r['id'],courses[0]['id'])) for r in roster]
                 course_title=esc(courses[0]['name']) if courses else 'Chưa có học phần'
                 rows=''.join('<tr><td>'+esc(r['username'])+'</td><td><strong>'+esc(r['name'])+'</strong></td><td>'+('—' if r['grade'] is None else esc(r['grade']))+'</td><td><a class="table-button" href="/courses/'+str(courses[0]['id'])+'">'+icon('edit')+' Cập nhật</a></td></tr>' for r in roster)
@@ -181,7 +182,7 @@ def application(env, start_response):
                 logs=db.execute('SELECT timestamp,actor,event,target,result FROM audit ORDER BY id DESC LIMIT 10').fetchall()
                 panels.append('<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / KIỂM TOÁN</span><h2>Kiểm toán bảo mật — Nhật ký truy cập</h2><p>Theo dõi các sự kiện bảo mật gần đây</p></div><span class="status-chip">Chế độ chỉ đọc</span></div><div class="panel-tabs"><a class="active" href="/audit">Nhật ký hệ thống</a><a href="/policy">Cấu hình truy cập</a></div><section class="card"><div class="card-heading">'+icon('shield')+' Nhật ký gần đây</div>'+table(logs,['timestamp','actor','event','target','result'])+'<div class="card-footer"><a class="outline-button" href="/audit">Xem toàn bộ nhật ký</a><a class="outline-button" href="/policy">Xem cấu hình vai trò</a></div></section>')
             if 'admin' in roles:
-                accounts=db.execute('SELECT u.id,u.username,u.disabled,COALESCE(GROUP_CONCAT(r.role, ", "), "—") AS roles FROM users u LEFT JOIN roles r ON r.user_id=u.id GROUP BY u.id ORDER BY u.id').fetchall()
+                accounts=db.execute("SELECT u.id,u.username,u.disabled,COALESCE(STRING_AGG(r.role, ', '), '—') AS roles FROM users u LEFT JOIN roles r ON r.user_id=u.id GROUP BY u.id ORDER BY u.id").fetchall()
                 role_names={'student':'Sinh viên','lecturer':'Giảng viên','registrar':'Giáo vụ','auditor':'Kiểm toán','admin':'Quản trị'}
                 rows=''.join('<tr><td>'+esc(r['username'])+'</td><td>'+esc(', '.join(role_names.get(v,v) for v in r['roles'].split(', ')))+'</td><td><span class="'+('disabled-chip' if r['disabled'] else 'status-chip')+'">'+('Vô hiệu hóa' if r['disabled'] else 'Hoạt động')+'</span></td></tr>' for r in accounts)
                 panels.append('<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / QUẢN TRỊ</span><h2>Quản trị hệ thống — Tài khoản và phân quyền</h2><p>Quản lý tài khoản và vai trò trong hệ thống</p></div><a class="primary-link" href="/admin">Quản lý tài khoản</a></div><div class="panel-tabs"><a class="active" href="/admin">Danh sách tài khoản</a><a href="/admin">Gán hoặc gỡ vai trò</a></div><section class="card"><div class="card-heading">'+icon('users')+' Tài khoản người dùng <span class="count-chip">'+str(len(accounts))+'</span></div><div class="table-wrap"><table><tr><th>Tên đăng nhập</th><th>Vai trò</th><th>Trạng thái</th></tr>'+rows+'</table></div><div class="card-footer"><a class="outline-button" href="/admin">Tạo, vô hiệu hóa hoặc phân quyền</a></div></section>')
@@ -225,7 +226,7 @@ def application(env, start_response):
             profile='<div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(row['name'][:1])+'</div><div><strong>'+esc(row['name'])+'</strong><p>Mã hồ sơ: '+str(row['id'])+'</p><span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(row['email'])+'</p><p class="muted">Sinh viên có thể cập nhật email của mình.</p></section></div>'
             return respond(start_response,200,page('Student record',heading+profile+'<div class="section-title"><h2>Học phần và kết quả</h2></div>'+table(grades,['id','name','grade'])+(form(path,csrf,inputs,'Update') if inputs else '')))
         if path=='/courses' and method=='GET':
-            columns={r['name'] for r in db.execute('PRAGMA table_info(courses)')}
+            columns=db_columns(db,'courses')
             extra=',c.code,c.credits' if 'code' in columns else ''
             if 'registrar' in roles: rows=db.execute('SELECT c.id,c.name,c.lecturer_id'+extra+' FROM courses c').fetchall()
             elif 'lecturer' in roles: rows=db.execute('SELECT c.id,c.name,c.lecturer_id'+extra+' FROM courses c WHERE c.lecturer_id=?',(uid,)).fetchall()
@@ -246,12 +247,12 @@ def application(env, start_response):
                     total=computed_grade(db,sid,cid)
                     content='<div class="dashboard-head"><div><span class="breadcrumb">HỌC PHẦN / CHI TIẾT</span><h2>'+esc(course['name'])+'</h2><p>Thông tin học phần và kết quả của bạn</p></div><a class="primary-link" href="/courses">Danh sách học phần</a></div><section class="card"><div class="card-heading">'+icon('book')+' Kết quả học tập</div><div class="profile"><div class="subject-icon">'+icon('book')+'</div><div><strong>'+esc(course['name'])+'</strong><p>Điểm học phần: <strong>'+('Chưa đủ dữ liệu để tính' if total is None else esc(total))+'</strong></p></div></div></section>'
                     sid=db.execute('SELECT id FROM students WHERE user_id=?',(uid,)).fetchone()['id']
-                    available=db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('progress_marks','attendance')").fetchone()[0]==2
+                    available=all(table_exists(db,n) for n in ('progress_marks','attendance'))
                     if available:
                         marks=db.execute('SELECT mark1,mark2 FROM progress_marks WHERE student_id=? AND course_id=?',(sid,cid)).fetchone()
-                        has_homework=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='homework_marks'").fetchone()
+                        has_homework=table_exists(db,'homework_marks')
                         homework=db.execute('SELECT score FROM homework_marks WHERE student_id=? AND course_id=?',(sid,cid)).fetchone() if has_homework else None
-                        has_exam=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='final_exam'").fetchone()
+                        has_exam=table_exists(db,'final_exam')
                         exam=db.execute('SELECT score FROM final_exam WHERE student_id=? AND course_id=?',(sid,cid)).fetchone() if has_exam else None
                         sessions=db.execute('SELECT lesson_date,week,status FROM attendance WHERE student_id=? AND course_id=? ORDER BY lesson_date',(sid,cid)).fetchall()
                         show=lambda value: 'Chưa có' if value is None else esc(value)
@@ -266,7 +267,7 @@ def application(env, start_response):
             if not course: return respond(start_response,404,'Not found')
             rows=db.execute('SELECT s.id,s.name,u.username,e.grade FROM students s JOIN users u ON u.id=s.user_id JOIN enrollments e ON e.student_id=s.id WHERE e.course_id=? ORDER BY s.id',(cid,)).fetchall()
             can_edit='lecturer' in roles and course['lecturer_id']==uid
-            has_mark_tables=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='homework_marks'").fetchone() is not None
+            has_mark_tables=table_exists(db,'homework_marks') is not None
             body=''
             for row in rows:
                 total=computed_grade(db,row['id'],cid)
@@ -277,7 +278,7 @@ def application(env, start_response):
                 else: action=grade
                 body+='<tr><td>'+esc(row['username'])+'</td><td>'+esc(row['name'])+'</td><td>'+action+'</td></tr>'
             panel='<div class="dashboard-head"><div><span class="breadcrumb">HỌC PHẦN / DANH SÁCH LỚP</span><h2>'+esc(course['name'])+'</h2><p>'+str(len(rows))+' sinh viên đã đăng ký</p></div><span class="status-chip">'+('Được phép cập nhật điểm' if can_edit else 'Chỉ xem')+'</span></div><div class="card"><div class="card-heading">'+icon('users')+' Danh sách sinh viên</div><div class="table-wrap"><table><tr><th>Mã sinh viên</th><th>Họ và tên</th><th>Điểm tổng kết'+(' (tự tính)' if can_edit else '')+'</th></tr>'+body+'</table></div></div>'
-            has_attendance=db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('progress_marks','attendance')").fetchone()[0]==2
+            has_attendance=all(table_exists(db,n) for n in ('progress_marks','attendance'))
             if can_edit and has_attendance:
                 student_options=''.join('<option value="'+str(r['id'])+'">'+esc(r['username']+' — '+r['name'])+'</option>' for r in rows)
                 common='<input type="hidden" name="course_id" value="'+str(cid)+'"><select name="student_id" aria-label="Sinh viên">'+student_options+'</select>'
@@ -285,7 +286,7 @@ def application(env, start_response):
                 attendance_fields=common+'<input type="date" name="lesson_date" aria-label="Ngày học" required><input type="number" name="week" min="1" max="52" placeholder="Tuần" required><select name="status" aria-label="Trạng thái"><option value="present">Có mặt</option><option value="absent">Vắng mặt</option></select>'
                 homework_fields=common+'<input type="number" name="score" min="0" max="10" step="0.1" placeholder="QT2 — Bài tập" required>'
                 exam_fields=common+'<input type="number" name="score" min="0" max="10" step="0.1" placeholder="Điểm cuối kỳ" required>'
-                panel+='<section class="card"><div class="card-heading">Điểm giữa kỳ (20%)</div>'+form('/progress',csrf,progress,'Lưu điểm giữa kỳ')+'</section>'+('<section class="card"><div class="card-heading">QT2 — Điểm bài tập</div>'+form('/homework',csrf,homework_fields,'Lưu điểm bài tập')+'</section>' if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='homework_marks'").fetchone() else '')+'<section class="card"><div class="card-heading">Điểm danh theo buổi</div>'+form('/attendance',csrf,attendance_fields,'Lưu điểm danh')+'</section>'+('<section class="card"><div class="card-heading">Điểm cuối kỳ</div>'+form('/final-exam',csrf,exam_fields,'Lưu điểm cuối kỳ')+'</section>' if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='final_exam'").fetchone() else '<p>Cần chạy cập nhật cơ sở dữ liệu để nhập điểm cuối kỳ.</p>')
+                panel+='<section class="card"><div class="card-heading">Điểm giữa kỳ (20%)</div>'+form('/progress',csrf,progress,'Lưu điểm giữa kỳ')+'</section>'+('<section class="card"><div class="card-heading">QT2 — Điểm bài tập</div>'+form('/homework',csrf,homework_fields,'Lưu điểm bài tập')+'</section>' if table_exists(db,'homework_marks') else '')+'<section class="card"><div class="card-heading">Điểm danh theo buổi</div>'+form('/attendance',csrf,attendance_fields,'Lưu điểm danh')+'</section>'+('<section class="card"><div class="card-heading">Điểm cuối kỳ</div>'+form('/final-exam',csrf,exam_fields,'Lưu điểm cuối kỳ')+'</section>' if table_exists(db,'final_exam') else '<p>Cần chạy cập nhật cơ sở dữ liệu để nhập điểm cuối kỳ.</p>')
             return respond(start_response,200,page('Course roster',panel))
         if path in ('/progress','/attendance','/final-exam','/homework') and method=='POST':
             student=data.get('student_id',''); course=data.get('course_id',''); event={'/progress':'progress_update','/attendance':'attendance_update','/final-exam':'final_exam_update','/homework':'homework_update'}[path]
@@ -371,7 +372,7 @@ def application(env, start_response):
             else: return respond(start_response,404,'Not found')
             db.commit(); return redirect(start_response,'/admin')
         return respond(start_response,404,'Not found')
-    except (sqlite3.IntegrityError, ValueError, UnicodeError):
+    except (sqlite3.IntegrityError, psycopg.IntegrityError, ValueError, UnicodeError):
         if db: db.rollback()
         return respond(start_response,400,'Invalid request or conflicting data')
     except Exception:

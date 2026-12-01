@@ -88,6 +88,21 @@ class SecurityTests(unittest.TestCase):
         for statement in ('UPDATE audit SET result=\'changed\'', 'DELETE FROM audit', 'TRUNCATE audit', 'DROP TABLE audit'):
             with self.assertRaises(psycopg.Error):
                 with app.connect() as db: db.execute(statement)
+    def test_bulk_attendance_permissions_and_atomicity(self):
+        _,teacher,token=self.login('GV01'); _,other,other_token=self.login('GV02'); _,student,student_token=self.login('SV01')
+        url='/attendance/bulk'
+        self.assertEqual(self.post(url,teacher,token,course_id=1,week=1,s_1='present',s_2='absent')['status'],303)
+        with app.connect() as db:
+            found=db.execute("SELECT student_id,status FROM attendance WHERE course_id=? AND lesson_date=? ORDER BY student_id",(1,'2026-09-07')).fetchall()
+            self.assertEqual([(r['student_id'],r['status']) for r in found],[(1,'present'),(2,'absent')])
+        self.assertEqual(self.post(url,teacher,token,course_id=1,week=1,s_1='absent',s_999='present')['status'],403)
+        self.assertEqual(self.post(url,other,other_token,course_id=1,week=1,s_1='absent')['status'],403)
+        self.assertEqual(self.post(url,student,student_token,course_id=1,week=1,s_1='absent')['status'],403)
+        self.assertEqual(self.post(url,teacher,'invalid',course_id=1,week=1,s_1='absent')['status'],403)
+        self.assertEqual(self.post(url,teacher,token,course_id=1,week=16,s_1='absent')['status'],400)
+        with app.connect() as db:
+            self.assertEqual(db.execute("SELECT status FROM attendance WHERE student_id=? AND course_id=? AND lesson_date=?",(1,1,'2026-09-07')).fetchone()['status'],'present')
+            self.assertIsNone(db.execute("SELECT 1 FROM attendance WHERE student_id=? AND course_id=? AND lesson_date=?",(3,1,'2026-09-07')).fetchone())
     def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
     def test_02_wrong_password_generic(self):
         a=self.login('SV01','wrong')[0]; b=self.login('unknown','wrong')[0]

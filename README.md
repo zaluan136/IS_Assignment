@@ -121,3 +121,16 @@ Script chỉ thêm những mục còn thiếu; không ghi đè điểm đã có.
 Các tệp cần nộp trong thư mục `database/` gồm `schema.sql` (PostgreSQL) và `seed-data.sql`. Tệp `seed-data.sql` phụ thuộc tài khoản đã được tạo trước; mật khẩu băm và dữ liệu người dùng mẫu được tạo bởi `source/init_db.py`, rồi `source/setup_postgres.py` chuyển sang PostgreSQL. Muốn tạo điểm thành phần minh họa thì dùng thêm `source/seed_example_grades.py`. Không nộp mật khẩu PostgreSQL hay database chứa dữ liệu thật.
 
 Hướng dẫn riêng cho macOS: xem `HUONG_DAN_MAC.md`.
+
+## Điểm danh cả lớp theo tuần
+
+Đăng nhập giảng viên → **Môn được phân công** → mở học phần → **Điểm danh cả lớp**. Chọn tuần rồi bấm **Xem tuần**; hệ thống hiện ngày và ca của lịch minh họa. Chọn Có mặt hoặc Vắng mặt từng sinh viên, hoặc bấm **Chọn tất cả có mặt** rồi chỉnh lại trường hợp vắng; sau đó bấm **Lưu điểm danh**. Sinh viên chưa được chọn sẽ giữ nguyên trạng thái và không tự tính vắng. Một ca mỗi tuần, 15 tuần bắt đầu từ 07/09/2026, chỉ áp dụng cho bốn học phần demo:
+
+| Môn | Lịch demo |
+| --- | --- |
+| IS101 | Thứ 2, ca 1: 07:00–09:30 |
+| CS201 | Thứ 3, ca 2: 09:45–12:15 |
+| DB201 | Thứ 4, ca 3: 13:00–15:30 |
+| NET101 | Thứ 5, ca 4: 15:45–18:15 |
+
+Đây là lịch giả, không phải thời khóa biểu thật của trường. Các môn khác dùng biểu mẫu nhập ngày và tuần thủ công. Quyền ghi vẫn được kiểm tra phía server; mọi thay đổi được ghi vào audit.

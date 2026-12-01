@@ -45,6 +45,17 @@ class SecurityTests(unittest.TestCase):
         _,cookie,csrf=self.login('QT01')
         self.assertEqual(self.post('/admin/role',cookie,csrf,user_id=6,role='lecturer',action='assign')['status'],403)
         self.assertEqual(self.post('/admin/disable',cookie,csrf,user_id=6)['status'],403)
+    def test_progress_attendance_authorization(self):
+        _,lecturer,csrf=self.login('GV01'); _,other,t=self.login('GV02'); _,student,sc=self.login('SV01')
+        self.assertEqual(self.post('/progress',lecturer,csrf,student_id=1,course_id=1,mark1=8,mark2=9)['status'],303)
+        self.assertEqual(self.post('/attendance',lecturer,csrf,student_id=1,course_id=1,lesson_date='2026-01-05',week=1,status='present')['status'],303)
+        self.assertEqual(self.post('/progress',other,t,student_id=1,course_id=1,mark1=1,mark2=1)['status'],403)
+        self.assertEqual(self.post('/attendance',student,sc,student_id=1,course_id=1,lesson_date='2026-01-06',week=2,status='absent')['status'],403)
+        body=self.request('/courses/1',cookie=student)['body']
+        self.assertIn('2026-01-05',body); self.assertIn('Quá trình 1',body)
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT mark1 FROM progress_marks WHERE student_id=1 AND course_id=1').fetchone()[0],8)
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='attendance_update' AND result='denied'").fetchone())
     def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
     def test_02_wrong_password_generic(self):
         a=self.login('SV01','wrong')[0]; b=self.login('unknown','wrong')[0]

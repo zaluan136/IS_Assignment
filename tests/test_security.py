@@ -34,7 +34,9 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT COUNT(*) FROM courses WHERE lecturer_id IN (3,7)').fetchone()[0],4)
     def test_email_admin_only(self):
         _,student,st=self.login('SV01'); _,teacher,tt=self.login('GV01'); _,admin,at=self.login('QT01')
-        self.assertEqual(self.post('/students/1',student,st,email='x@example.org')['status'],403)
+        self.assertEqual(self.post('/students/1',student,st,email='x@example.org')['status'],303)
+        self.assertEqual(self.post('/students/2',student,st,email='x@example.org')['status'],403)
+        self.assertEqual(self.post('/students/1',student,st,name='changed')['status'],403)
         self.assertEqual(self.post('/admin/email',teacher,tt,user_id=1,email='x@example.org')['status'],403)
         self.assertEqual(self.post('/admin/email',admin,at,user_id=1,email='updated@example.org')['status'],303)
         with app.connect() as db: self.assertEqual(db.execute('SELECT email FROM students WHERE id=1').fetchone()[0],'updated@example.org')

@@ -157,7 +157,7 @@ def application(env, start_response):
                     if has_new and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='homework_marks'").fetchone():
                         by_code={r['code']:r['id'] for r in db.execute('SELECT id,code FROM courses')}
                         enrollments=[dict(r,grade=computed_grade(db,student['id'],by_code[r['code']])) for r in enrollments]
-                    panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+esc(user)+'</p>'+('<p>Ngành: '+esc(student['major'])+'<br>Khoa: '+esc(student['faculty'])+'</p>' if 'major' in student.keys() else '')+'<span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p>'+('<p>Số điện thoại: '+esc(student['phone'])+'</p>' if 'phone' in student.keys() else '')+'<p class="muted">Liên hệ quản trị viên để cập nhật thông tin.</p></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['code','name','credits','grade'] if has_new else ['id','name','grade']))
+                    panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+esc(user)+'</p>'+('<p>Ngành: '+esc(student['major'])+'<br>Khoa: '+esc(student['faculty'])+'</p>' if 'major' in student.keys() else '')+'<span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p>'+('<p>Số điện thoại: '+esc(student['phone'])+'</p>' if 'phone' in student.keys() else '')+'<a class="outline-button" href="/students/'+str(student['id'])+'">'+icon('edit')+' Cập nhật liên hệ</a></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['code','name','credits','grade'] if has_new else ['id','name','grade']))
                 else: panels.append('<div class="panel">Tài khoản chưa được liên kết với hồ sơ sinh viên.</div>')
             if 'lecturer' in roles:
                 has_code='code' in {row['name'] for row in db.execute('PRAGMA table_info(courses)')}
@@ -206,15 +206,24 @@ def application(env, start_response):
             row=db.execute('SELECT id,name,email FROM students WHERE id=?',(sid,)).fetchone()
             if not row: return respond(start_response,404,'Not found')
             if method=='POST':
-                if 'registrar' not in roles or 'email' in data: return deny('student_update',target)
-                email=row['email']; name=data.get('name',row['name']).strip()
-                if not name or len(name)>100 or len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email): return respond(start_response,400,'Invalid student data')
-                db.execute('UPDATE students SET name=?,email=? WHERE id=?',(name,email,sid)); audit(db,user,'student_update',target,'success'); db.commit(); return redirect(start_response,path)
+                owns='student' in roles and bool(db.execute('SELECT 1 FROM students WHERE id=? AND user_id=?',(sid,uid)).fetchone())
+                if 'email' in data:
+                    if not owns or 'name' in data: return deny('student_update',target)
+                    email=data.get('email','').strip()
+                    if len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email): return respond(start_response,400,'Invalid email')
+                    db.execute('UPDATE students SET email=? WHERE id=? AND user_id=?',(email,sid,uid))
+                else:
+                    if 'registrar' not in roles: return deny('student_update',target)
+                    name=data.get('name','').strip()
+                    if not name or len(name)>100: return respond(start_response,400,'Invalid name')
+                    db.execute('UPDATE students SET name=? WHERE id=?',(name,sid))
+                audit(db,user,'student_update',target,'success'); db.commit(); return redirect(start_response,path)
             grades=db.execute('SELECT c.id,c.name,e.grade FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(sid,)).fetchall()
-            inputs=field('name','Name') if 'registrar' in roles else ''
+            owns='student' in roles and bool(db.execute('SELECT 1 FROM students WHERE id=? AND user_id=?',(sid,uid)).fetchone())
+            inputs=field('email','New email','email') if owns else (field('name','Name') if 'registrar' in roles else '')
             heading='<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / HỒ SƠ</span><h2>Hồ sơ sinh viên</h2><p>Thông tin cá nhân và kết quả học tập</p></div><a class="primary-link" href="/courses">Xem học phần</a></div>'
-            profile='<div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(row['name'][:1])+'</div><div><strong>'+esc(row['name'])+'</strong><p>Mã hồ sơ: '+str(row['id'])+'</p><span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(row['email'])+'</p><p class="muted">Liên hệ quản trị viên để cập nhật email.</p></section></div>'
-            return respond(start_response,200,page('Student record',heading+profile+'<div class="section-title"><h2>Học phần và kết quả</h2></div>'+table(grades,['id','name','grade'])+(form(path,csrf,inputs,'Update') if 'registrar' in roles else '')))
+            profile='<div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(row['name'][:1])+'</div><div><strong>'+esc(row['name'])+'</strong><p>Mã hồ sơ: '+str(row['id'])+'</p><span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(row['email'])+'</p><p class="muted">Sinh viên có thể cập nhật email của mình.</p></section></div>'
+            return respond(start_response,200,page('Student record',heading+profile+'<div class="section-title"><h2>Học phần và kết quả</h2></div>'+table(grades,['id','name','grade'])+(form(path,csrf,inputs,'Update') if inputs else '')))
         if path=='/courses' and method=='GET':
             columns={r['name'] for r in db.execute('PRAGMA table_info(courses)')}
             extra=',c.code,c.credits' if 'code' in columns else ''

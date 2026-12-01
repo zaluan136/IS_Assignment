@@ -83,7 +83,20 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(self.post('/homework',c,t,**common,score=9)['status'],303)
         self.assertEqual(self.post('/final-exam',c,t,**common,score=7)['status'],303)
         with app.connect() as db: self.assertEqual(app.computed_grade(db,1,1),7.0)
-        _,student,_=self.login('SV01'); self.assertIn('7.0',self.request('/courses/1',cookie=student)['body'])
+        _,student,_=self.login('SV01'); self.assertIn('7.0',self.request('/courses/1',cookie=student)['body']); self.assertIn('7.0',self.request('/students/1',cookie=student)['body']); self.assertIn('7.0',self.request('/',cookie=student)['body'])
+    def test_rejected_grade_attempts_are_audited(self):
+        _,teacher,token=self.login('GV01')
+        cases=[('/grade','grade_modify',{'grade':'bad'}),('/progress','progress_update',{'mark2':'bad'}),('/homework','homework_update',{'score':'bad'}),('/final-exam','final_exam_update',{'score':'bad'})]
+        for path,event,values in cases:
+            with self.subTest(path=path):
+                common={'student_id':1,'course_id':1,**values}
+                self.assertEqual(self.post(path,teacher,token,**common)['status'],400)
+                self.assertEqual(self.post(path,teacher,'wrong',**common)['status'],403)
+                self.assertEqual(self.post(path,teacher,token,student_id='bad',course_id=1,**values)['status'],400)
+                self.assertEqual(self.post(path,teacher,token,student_id=999,course_id=1,**values)['status'],404)
+                with app.connect() as db:
+                    count=db.execute("SELECT COUNT(*) FROM audit WHERE actor=? AND event=? AND result='denied'",('GV01',event)).fetchone()[0]
+                    self.assertGreaterEqual(count,4)
     def test_database_least_privilege(self):
         for statement in ('UPDATE audit SET result=\'changed\'', 'DELETE FROM audit', 'TRUNCATE audit', 'DROP TABLE audit'):
             with self.assertRaises(psycopg.Error):
@@ -117,7 +130,7 @@ class SecurityTests(unittest.TestCase):
         with app.connect() as db: values=db.execute('SELECT password_hash FROM users').fetchall()
         self.assertTrue(all(x[0].startswith('pbkdf2_sha256$') and 'Example-Password-2026' not in x[0] for x in values)); self.assertEqual(len(set(x[0] for x in values)),len(values))
     def test_06_own_grade(self):
-        _,c,_=self.login(); self.assertIn('8.5',self.request('/students/1',cookie=c)['body'])
+        _,c,_=self.login(); self.assertEqual(self.request('/students/1',cookie=c)['status'],200)
     def test_07_idor(self):
         _,c,_=self.login(); self.assertEqual(self.request('/students/2',cookie=c)['status'],403)
     def test_08_student_grade_denied(self):

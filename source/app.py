@@ -130,10 +130,14 @@ def application(env, start_response):
             audit(db,name,'login','account','success'); db.commit()
             cookie_value='session='+token+'; Path=/; HttpOnly; SameSite=Strict'+('; Secure' if os.environ.get('COOKIE_SECURE')=='1' else '')
             return redirect(start_response,'/',[('Set-Cookie',cookie_value)])
-        if not session: return redirect(start_response,'/login')
+        protected_events={'/grade':'grade_modify','/progress':'progress_update','/homework':'homework_update','/final-exam':'final_exam_update','/attendance':'attendance_update','/attendance/bulk':'attendance_update'}
+        if not session:
+            if method=='POST' and path in protected_events:
+                audit(db,'anonymous',protected_events[path],'resource','denied','unauthenticated'); db.commit()
+            return redirect(start_response,'/login')
         if method=='POST' and not hmac.compare_digest(data.get('csrf',''),csrf):
-            if path in ('/grade','/attendance/bulk'):
-                audit(db,user,'grade_modify' if path=='/grade' else 'attendance_update','resource','denied','invalid CSRF'); db.commit()
+            if path in protected_events:
+                audit(db,user,protected_events[path],'resource','denied','invalid CSRF'); db.commit()
             return respond(start_response,403,'Invalid CSRF token')
         display_name=user
         if 'student' in roles:
@@ -156,6 +160,9 @@ def application(env, start_response):
             return redirect(start_response,'/login',[('Set-Cookie','session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')])
         def deny(event='access_denied', target='resource'):
             audit(db,user,event,target,'denied'); db.commit(); return respond(start_response,403,'Forbidden')
+        def reject(event, target, status, message, details):
+            audit(db,user,event,target,'denied',details); db.commit()
+            return respond(start_response,status,message)
         def student_access(sid):
             return 'registrar' in roles or ('student' in roles and db.execute('SELECT 1 FROM students WHERE id=? AND user_id=?',(sid,uid)).fetchone())
         if path=='/' and method=='GET':
@@ -230,6 +237,7 @@ def application(env, start_response):
                     db.execute('UPDATE students SET name=? WHERE id=?',(name,sid))
                 audit(db,user,'student_update',target,'success'); db.commit(); return redirect(start_response,path)
             grades=db.execute('SELECT c.id,c.name,e.grade FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(sid,)).fetchall()
+            grades=[dict(r,grade=computed_grade(db,sid,r['id'])) for r in grades]
             owns='student' in roles and bool(db.execute('SELECT 1 FROM students WHERE id=? AND user_id=?',(sid,uid)).fetchone())
             inputs=field('email','New email','email') if owns else (field('name','Name') if 'registrar' in roles else '')
             heading='<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / HỒ SƠ</span><h2>Hồ sơ sinh viên</h2><p>Thông tin cá nhân và kết quả học tập</p></div><a class="primary-link" href="/courses">Xem học phần</a></div>'
@@ -342,30 +350,30 @@ def application(env, start_response):
             db.commit(); return redirect(start_response,'/courses/'+str(cid)+'?week='+str(week)+'#diem-danh')
         if path in ('/progress','/attendance','/final-exam','/homework') and method=='POST':
             student=data.get('student_id',''); course=data.get('course_id',''); event={'/progress':'progress_update','/attendance':'attendance_update','/final-exam':'final_exam_update','/homework':'homework_update'}[path]
-            if not student.isdigit() or not course.isdigit(): return respond(start_response,400,'Invalid IDs')
+            if not student.isdigit() or not course.isdigit(): return reject(event,'resource',400,'Invalid IDs','invalid identifier')
             sid,cid=int(student),int(course); target=f'course:{cid}/student:{sid}'
             if 'lecturer' not in roles or not db.execute('SELECT 1 FROM courses WHERE id=? AND lecturer_id=?',(cid,uid)).fetchone(): return deny(event,target)
-            if not db.execute('SELECT 1 FROM enrollments WHERE student_id=? AND course_id=?',(sid,cid)).fetchone(): return respond(start_response,404,'Enrollment not found')
+            if not db.execute('SELECT 1 FROM enrollments WHERE student_id=? AND course_id=?',(sid,cid)).fetchone(): return reject(event,target,404,'Enrollment not found','not enrolled')
             if path=='/progress':
                 try: m2=float(data.get('mark2',''))
-                except ValueError: return respond(start_response,400,'Invalid marks')
-                if not 0<=m2<=10: return respond(start_response,400,'Invalid marks')
+                except ValueError: return reject(event,target,400,'Invalid marks','invalid input')
+                if not 0<=m2<=10: return reject(event,target,400,'Invalid marks','invalid input')
                 db.execute('INSERT INTO progress_marks(student_id,course_id,mark2) VALUES(?,?,?) ON CONFLICT(student_id,course_id) DO UPDATE SET mark2=excluded.mark2',(sid,cid,m2))
             elif path=='/homework':
                 try: score=float(data.get('score',''))
-                except ValueError: return respond(start_response,400,'Invalid score')
-                if not 0<=score<=10: return respond(start_response,400,'Invalid score')
+                except ValueError: return reject(event,target,400,'Invalid score','invalid input')
+                if not 0<=score<=10: return reject(event,target,400,'Invalid score','invalid input')
                 db.execute('INSERT INTO homework_marks VALUES(?,?,?) ON CONFLICT(student_id,course_id) DO UPDATE SET score=excluded.score',(sid,cid,score))
             elif path=='/final-exam':
                 try: score=float(data.get('score',''))
-                except ValueError: return respond(start_response,400,'Invalid score')
-                if not 0<=score<=10: return respond(start_response,400,'Invalid score')
+                except ValueError: return reject(event,target,400,'Invalid score','invalid input')
+                if not 0<=score<=10: return reject(event,target,400,'Invalid score','invalid input')
                 db.execute('INSERT INTO final_exam VALUES(?,?,?) ON CONFLICT(student_id,course_id) DO UPDATE SET score=excluded.score',(sid,cid,score))
             else:
                 day=data.get('lesson_date',''); week=data.get('week',''); status=data.get('status','')
                 try: parsed=date.fromisoformat(day)
-                except ValueError: return respond(start_response,400,'Invalid date')
-                if parsed.isoformat()!=day or not week.isdigit() or not 1<=int(week)<=52 or status not in ('present','absent'): return respond(start_response,400,'Invalid attendance')
+                except ValueError: return reject(event,target,400,'Invalid date','invalid input')
+                if parsed.isoformat()!=day or not week.isdigit() or not 1<=int(week)<=52 or status not in ('present','absent'): return reject(event,target,400,'Invalid attendance','invalid input')
                 db.execute('INSERT INTO attendance VALUES(?,?,?,?,?) ON CONFLICT(student_id,course_id,lesson_date) DO UPDATE SET week=excluded.week,status=excluded.status',(sid,cid,day,int(week),status))
             audit(db,user,event,target,'success'); db.commit(); return redirect(start_response,'/courses/'+str(cid))
         if path=='/enroll' and method=='POST':
@@ -373,15 +381,16 @@ def application(env, start_response):
             if not data.get('student_id','').isdigit() or not data.get('course_id','').isdigit(): return respond(start_response,400,'Invalid IDs')
             sid,cid=int(data['student_id']),int(data['course_id']); db.execute('INSERT INTO enrollments(student_id,course_id) VALUES(?,?)',(sid,cid)); audit(db,user,'enrollment_create',f'course:{cid}/student:{sid}','success'); db.commit(); return redirect(start_response,'/courses')
         if path=='/grade' and method=='POST':
-            s,c=data.get('student_id',''),data.get('course_id',''); target=f'course:{c[:20]}/student:{s[:20]}'
-            if not s.isdigit() or not c.isdigit(): return respond(start_response,400,'Invalid IDs')
-            sid,cid=int(s),int(c)
+            s,c=data.get('student_id',''),data.get('course_id','')
+            if not s.isdigit() or not c.isdigit(): return reject('grade_modify','resource',400,'Invalid IDs','invalid identifier')
+            sid,cid=int(s),int(c); target=f'course:{cid}/student:{sid}'
             if 'lecturer' not in roles or not db.execute('SELECT 1 FROM courses WHERE id=? AND lecturer_id=?',(cid,uid)).fetchone(): return deny('grade_modify',target)
+            if not db.execute('SELECT 1 FROM enrollments WHERE student_id=? AND course_id=?',(sid,cid)).fetchone(): return reject('grade_modify',target,404,'Enrollment not found','not enrolled')
             try: grade=float(data.get('grade',''))
-            except ValueError: return respond(start_response,400,'Invalid grade')
-            if not 0<=grade<=10: return respond(start_response,400,'Invalid grade')
+            except ValueError: return reject('grade_modify',target,400,'Invalid grade','invalid input')
+            if not 0<=grade<=10: return reject('grade_modify',target,400,'Invalid grade','invalid input')
             result=db.execute('UPDATE enrollments SET grade=? WHERE student_id=? AND course_id=?',(grade,sid,cid))
-            if not result.rowcount: return respond(start_response,404,'Enrollment not found')
+            if not result.rowcount: return reject('grade_modify',target,404,'Enrollment not found','not enrolled')
             audit(db,user,'grade_modify',target,'success'); db.commit(); return redirect(start_response,'/courses/'+str(cid))
         if path=='/audit' and method=='GET':
             if 'auditor' not in roles: return deny()

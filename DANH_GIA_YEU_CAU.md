@@ -9,7 +9,7 @@
 | Đăng nhập, băm mật khẩu, đăng xuất, tài khoản bị vô hiệu hóa | Có mã và kiểm thử | Tự chạy lại và thu thập bằng chứng. Mật khẩu chung chỉ dùng demo. |
 | Phân quyền theo hồ sơ và môn học | Có kiểm tra server và kiểm thử | Kiểm tra lại từng luồng, đặc biệt các tài khoản có nhiều vai trò. |
 | Truy vấn tham số, kiểm tra đầu vào và mã hóa đầu ra | Có mã và kiểm thử | Tự thực hiện kiểm tra lại trên phiên bản nộp. |
-| Nhật ký chỉ nối thêm | PostgreSQL cấp tài khoản ứng dụng chỉ đọc/thêm trên bảng nhật ký | Chủ sở hữu database vẫn có thể thay đổi cấu trúc; cần nêu giới hạn. Xem lại mọi trường hợp từ chối sửa điểm, kể cả đầu vào không hợp lệ, trước khi khẳng định đầy đủ. |
+| Nhật ký chỉ nối thêm | PostgreSQL cấp tài khoản ứng dụng chỉ đọc/thêm trên bảng nhật ký | Chủ sở hữu database vẫn có thể thay đổi cấu trúc; cần nêu giới hạn. Đã kiểm thử ghi nhật ký với yêu cầu sửa điểm bị từ chối do sai quyền, CSRF, dữ liệu không hợp lệ hoặc thiếu đăng ký; lỗi hạ tầng có thể khiến ghi nhật ký thất bại. |
 | Database account quyền tối thiểu | Có `university_app` với quyền giới hạn | Phải thiết lập đúng PostgreSQL, chạy kiểm thử quyền và không chạy ứng dụng bằng `postgres`. |
 | Kiểm thử bắt buộc và kiểm thử bổ sung | Có bộ kiểm thử tự động | Nhóm phải chạy trên database `_test` riêng và ghi kết quả thực tế, pass/fail, tiền điều kiện và bằng chứng cho từng trường hợp. |
 | Đánh giá ít nhất 3 hạn chế | Có bảng rủi ro trong `SECURITY_DESIGN.md` | Cập nhật theo cấu hình và kết quả thực tế của nhóm. |

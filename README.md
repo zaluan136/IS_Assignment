@@ -1,0 +1,42 @@
+# University Records — secure access-control assignment
+
+Educational Python 3.10+ reference implementation; no external packages required. Ask the instructor to approve the stack. Do not use real personal data or expose the development server to the Internet.
+
+## Run
+
+In Linux/macOS, from the project directory:
+
+```sh
+export DEMO_PASSWORD='ChangeMe-For-Demo-2026'
+python3 source/init_db.py
+python3 source/app.py
+```
+
+Windows PowerShell: `$env:DEMO_PASSWORD='ChangeMe-For-Demo-2026'`, then run `python source/init_db.py` and `python source/app.py`. Open http://127.0.0.1:8088. All demo accounts share the chosen demo password; never reuse it. Set it to at least 12 characters. To reset, stop the server and delete `data/app.db` before initializing again. The database and environment settings must not be committed.
+
+| Username | Role | Scope |
+| --- | --- | --- |
+| alice, bob | student | own records, student IDs 1 and 2 |
+| lecturer | lecturer | course 1 |
+| lecturer2 | lecturer | course 2 |
+| registrar | registrar | records and enrollment |
+| auditor | auditor | audit and role configuration |
+| admin | admin | accounts and roles |
+
+A student can update their own email. A registrar can create students and enroll them. A lecturer may change grades only in assigned courses. Admins can create/disable users and assign/remove roles. Admin does not imply access to grades. Multiple roles combine scoped permissions. Auditor can view audit events and role assignments.
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+The test suite contains the 20 required scenarios and seven additional scenarios, using an isolated temporary database. Read test names and assertions for preconditions, actions and expected results. Capture your own run output and screenshots as evidence.
+
+## Security limitations
+
+This is an educational prototype. SQLite has no database-user privilege model and an actor with write access to the database can remove the audit triggers. For full database least privilege and stronger audit integrity, use a server database with separate restricted application and audit accounts, protected credentials, and independently controlled append-only logs. The development server is not a production server. Use TLS, a production WSGI server and `COOKIE_SECURE=1` in deployment. MFA, rate limiting, encryption at rest, login CSRF protection and strict role-conflict controls are not implemented. The application has no course-management or enrollment-removal UI. These limitations should be described in the report; do not use the system for real academic records.
+
+## Assignment submission
+
+Prepare your own 5–10 page report, screenshots, individual contribution statements, and video. Do not fabricate evidence, commits, group contributions, or instructor approval. See `SECURITY_DESIGN.md` and `TEST_PLAN.md` for starting notes.

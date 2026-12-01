@@ -45,7 +45,7 @@ def page(title, content):
     nav=''.join('<a class="'+('active' if path==url else '')+'" href="'+url+'">'+esc(text)+'</a>' for url,text in links)
     names={'student':'Sinh viên','lecturer':'Giảng viên','registrar':'Giáo vụ','auditor':'Kiểm toán','admin':'Quản trị'}
     role_text=', '.join(names[x] for x in sorted(roles))
-    top='<header class="topbar"><div class="brand">'+('<img class="logo" src="/static/logo.png" alt="Logo Đại học Tôn Đức Thắng">' if (ROOT/'static/logo.png').is_file() else '<span class="brand-mark">TDTU</span>')+'<span>ĐẠI HỌC TÔN ĐỨC THẮNG<small>HỆ THỐNG QUẢN LÝ HỒ SƠ SINH VIÊN</small></span></div><div class="account">'+esc(ctx['user'])+' · '+esc(role_text)+'</div></header>'
+    top='<header class="topbar"><div class="brand">'+('<img class="logo" src="/static/logo.png" alt="Logo Đại học Tôn Đức Thắng">' if (ROOT/'static/logo.png').is_file() else '<span class="brand-mark">TDTU</span>')+'<span>ĐẠI HỌC TÔN ĐỨC THẮNG<small>HỆ THỐNG QUẢN LÝ HỒ SƠ SINH VIÊN</small></span></div><div class="account">'+esc(ctx.get('display_name',ctx['user']))+' · '+esc(role_text)+'</div></header>'
     sidebar='<aside class="sidebar '+('sidebar-blue' if roles & {'registrar','auditor','admin'} and not roles & {'student','lecturer'} else '')+'"><div class="sidebar-label">Điều hướng</div>'+nav+form('/logout',ctx['csrf'],'','Log out')+'</aside>'
     return (header+top+'<div class="layout">'+sidebar+'<main class="content"><div class="eyebrow">Hệ thống quản lý hồ sơ sinh viên</div><h1>'+esc(translated)+'</h1>'+content+'</main></div></body></html>').encode()
 def form(action, csrf, fields, label):
@@ -93,7 +93,11 @@ def application(env, start_response):
             return redirect(start_response,'/',[('Set-Cookie',cookie_value)])
         if not session: return redirect(start_response,'/login')
         if method=='POST' and not hmac.compare_digest(data.get('csrf',''),csrf): return respond(start_response,403,'Invalid CSRF token')
-        ui_context.set({'user':user,'roles':roles,'csrf':csrf,'path':path})
+        display_name=user
+        if 'lecturer' in roles and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lecturers'").fetchone():
+            lecturer=db.execute('SELECT name FROM lecturers WHERE user_id=?',(uid,)).fetchone()
+            if lecturer: display_name=lecturer['name']
+        ui_context.set({'user':user,'display_name':display_name,'roles':roles,'csrf':csrf,'path':path})
         if path=='/logout' and method=='POST':
             db.execute('DELETE FROM sessions WHERE token_hash=?',(token_hash,)); audit(db,user,'logout','session','success'); db.commit()
             return redirect(start_response,'/login',[('Set-Cookie','session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')])

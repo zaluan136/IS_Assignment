@@ -25,6 +25,9 @@ try:
         db.execute('INSERT INTO students(user_id,name,email) VALUES(?,?,?)',(uid,'Huỳnh Quốc Vương','sv03@example.edu'))
     for username,name in [('SV01','Lý Gia Luân'),('SV02','Phạm Thành Nhân'),('SV03','Huỳnh Quốc Vương')]:
         db.execute('UPDATE students SET name=? WHERE user_id=(SELECT id FROM users WHERE username=?)',(name,username))
+    db.execute('CREATE TABLE IF NOT EXISTS lecturers(user_id INTEGER PRIMARY KEY REFERENCES users(id), name TEXT NOT NULL)')
+    for username,name in [('GV01','Huỳnh Thị A'),('GV02','Nguyễn Văn B')]:
+        db.execute('INSERT INTO lecturers(user_id,name) SELECT id,? FROM users WHERE username=? ON CONFLICT(user_id) DO UPDATE SET name=excluded.name',(name,username))
     db.execute('DELETE FROM sessions'); db.commit()
     print('Updated demo accounts and student names. Academic records were preserved.')
 except Exception:

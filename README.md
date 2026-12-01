@@ -19,7 +19,8 @@ Windows PowerShell: `$env:DEMO_PASSWORD='@Test123'`, then run `python source/ini
 | SV01 | Student — Lý Gia Luân | Own record |
 | SV02 | Student — Phạm Thành Nhân | Own record |
 | SV03 | Student — Huỳnh Quốc Vương | Own record |
-| GV01, GV02 | Lecturer | Assigned courses |
+| GV01 | Lecturer — Huỳnh Thị A | Assigned course 1 |
+| GV02 | Lecturer — Nguyễn Văn B | Assigned course 2 |
 | GVU01 | Registrar | Records and enrollment |
 | KT01 | Auditor | Audit and role configuration |
 | QT01 | Administrator | Accounts and roles |

@@ -1,6 +1,7 @@
 PRAGMA foreign_keys=ON;
 CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)));
 CREATE TABLE roles(user_id INTEGER NOT NULL REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('student','lecturer','registrar','auditor','admin')), PRIMARY KEY(user_id,role));
+CREATE TABLE lecturers(user_id INTEGER PRIMARY KEY REFERENCES users(id), name TEXT NOT NULL);
 CREATE TABLE students(id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE REFERENCES users(id), name TEXT NOT NULL, email TEXT NOT NULL);
 CREATE TABLE courses(id INTEGER PRIMARY KEY, name TEXT NOT NULL, lecturer_id INTEGER NOT NULL REFERENCES users(id));
 CREATE TABLE enrollments(student_id INTEGER REFERENCES students(id), course_id INTEGER REFERENCES courses(id), grade REAL CHECK(grade BETWEEN 0 AND 10), PRIMARY KEY(student_id,course_id));

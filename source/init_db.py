@@ -15,7 +15,7 @@ def initialize(path, password):
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path)
     db.executescript((ROOT/'database/schema.sql').read_text())
-    for uid, name in enumerate(('sv01','sv02','ly.gia.luan','pham.thanh.nhan','huynh.quoc.vuong','quan.tri','giang.vien.b','sv03'), 1):
+    for uid, name in enumerate(('SV01','SV02','GV01','GVU01','KT01','QT01','GV02','SV03'), 1):
         db.execute('INSERT INTO users(id,username,password_hash) VALUES(?,?,?)',(uid,name,hash_password(password)))
     db.execute("INSERT INTO roles VALUES(7,'lecturer')")
     db.executescript((ROOT/'database/seed-data.sql').read_text())

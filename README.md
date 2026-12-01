@@ -16,12 +16,13 @@ Windows PowerShell: `$env:DEMO_PASSWORD='@Test123'`, then run `python source/ini
 
 | Username | Role | Scope |
 | --- | --- | --- |
-| sv01, sv02, sv03 | student | own records |
-| ly.gia.luan | lecturer | course 1 |
-| giang.vien.b | lecturer | course 2 |
-| pham.thanh.nhan | registrar | records and enrollment |
-| huynh.quoc.vuong | auditor | audit and role configuration |
-| quan.tri | admin | accounts and roles |
+| SV01 | Student — Lý Gia Luân | Own record |
+| SV02 | Student — Phạm Thành Nhân | Own record |
+| SV03 | Student — Huỳnh Quốc Vương | Own record |
+| GV01, GV02 | Lecturer | Assigned courses |
+| GVU01 | Registrar | Records and enrollment |
+| KT01 | Auditor | Audit and role configuration |
+| QT01 | Administrator | Accounts and roles |
 
 A student can update their own email. A registrar can create students and enroll them. A lecturer may change grades only in assigned courses. Admins can create/disable users and assign/remove roles. Admin does not imply access to grades. Multiple roles combine scoped permissions. Auditor can view audit events and role assignments.
 

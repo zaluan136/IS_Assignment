@@ -175,7 +175,7 @@ def application(env, start_response):
             if 'registrar' in roles: rows=db.execute('SELECT id,name,email FROM students').fetchall()
             elif 'student' in roles: rows=db.execute('SELECT id,name,email FROM students WHERE user_id=?',(uid,)).fetchall()
             else: return deny()
-            return respond(start_response,200,page('Students','<p><a href="/">Home</a></p>'+''.join('<p><a href="/students/'+str(r['id'])+'">'+esc(r['name'])+'</a></p>' for r in rows)+(form('/students',csrf,field('user_id','Existing user ID','number')+field('name')+field('email',typ='email'),'Create student') if 'registrar' in roles else '')))
+            return respond(start_response,200,page('Students','<p><a href="/">Home</a></p>'+''.join('<p><a href="/students/'+str(r['id'])+'">'+esc(r['name'])+'</a></p>' for r in rows)+(form('/students',csrf,field('user_id','Existing user ID','number')+field('name','Name')+field('email',typ='email'),'Create student') if 'registrar' in roles else '')))
         if path=='/students' and method=='POST':
             if 'registrar' not in roles: return deny()
             name=data.get('name','').strip(); email=data.get('email','').strip(); sid=data.get('user_id','')

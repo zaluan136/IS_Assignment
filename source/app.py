@@ -169,6 +169,9 @@ def application(env, start_response):
                 panels.append('<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / QUẢN TRỊ</span><h2>Quản trị hệ thống — Tài khoản và phân quyền</h2><p>Quản lý tài khoản và vai trò trong hệ thống</p></div><a class="primary-link" href="/admin">Quản lý tài khoản</a></div><div class="panel-tabs"><a class="active" href="/admin">Danh sách tài khoản</a><a href="/admin">Gán hoặc gỡ vai trò</a></div><section class="card"><div class="card-heading">'+icon('users')+' Tài khoản người dùng <span class="count-chip">'+str(len(accounts))+'</span></div><div class="table-wrap"><table><tr><th>Tên đăng nhập</th><th>Vai trò</th><th>Trạng thái</th></tr>'+rows+'</table></div><div class="card-footer"><a class="outline-button" href="/admin">Tạo, vô hiệu hóa hoặc phân quyền</a></div></section>')
             return respond(start_response,200,page('University Records',''.join(panels)))
         if path=='/students' and method=='GET':
+            if 'student' in roles and 'registrar' not in roles:
+                own=db.execute('SELECT id FROM students WHERE user_id=?',(uid,)).fetchone()
+                if own: return redirect(start_response,'/students/'+str(own['id']))
             if 'registrar' in roles: rows=db.execute('SELECT id,name,email FROM students').fetchall()
             elif 'student' in roles: rows=db.execute('SELECT id,name,email FROM students WHERE user_id=?',(uid,)).fetchall()
             else: return deny()
@@ -191,7 +194,9 @@ def application(env, start_response):
                 db.execute('UPDATE students SET name=?,email=? WHERE id=?',(name,email,sid)); audit(db,user,'student_update',target,'success'); db.commit(); return redirect(start_response,path)
             grades=db.execute('SELECT c.id,c.name,e.grade FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(sid,)).fetchall()
             inputs=field('name','Name') if 'registrar' in roles else ''
-            return respond(start_response,200,page('Student record','<p><a href="/">Home</a></p>'+table([row],['id','name','email'])+'<h2>Enrollments and grades</h2>'+table(grades,['id','name','grade'])+(form(path,csrf,inputs,'Update') if 'registrar' in roles else '')))
+            heading='<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / HỒ SƠ</span><h2>Hồ sơ sinh viên</h2><p>Thông tin cá nhân và kết quả học tập</p></div><a class="primary-link" href="/courses">Xem học phần</a></div>'
+            profile='<div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(row['name'][:1])+'</div><div><strong>'+esc(row['name'])+'</strong><p>Mã hồ sơ: '+str(row['id'])+'</p><span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(row['email'])+'</p><p class="muted">Liên hệ quản trị viên để cập nhật email.</p></section></div>'
+            return respond(start_response,200,page('Student record',heading+profile+'<div class="section-title"><h2>Học phần và kết quả</h2></div>'+table(grades,['id','name','grade'])+(form(path,csrf,inputs,'Update') if 'registrar' in roles else '')))
         if path=='/courses' and method=='GET':
             columns={r['name'] for r in db.execute('PRAGMA table_info(courses)')}
             extra=',c.code,c.credits' if 'code' in columns else ''
@@ -208,7 +213,10 @@ def application(env, start_response):
             cid=int(match.group(1)); allowed='registrar' in roles or ('lecturer' in roles and db.execute('SELECT 1 FROM courses WHERE id=? AND lecturer_id=?',(cid,uid)).fetchone())
             if not allowed and 'student' in roles:
                 own=db.execute('SELECT c.name,e.grade FROM courses c JOIN enrollments e ON e.course_id=c.id JOIN students s ON s.id=e.student_id WHERE c.id=? AND s.user_id=?',(cid,uid)).fetchall()
-                if own: return respond(start_response,200,page('My course','<p><a href="/">Home</a></p>'+table(own,['name','grade'])))
+                if own:
+                    course=own[0]
+                    content='<div class="dashboard-head"><div><span class="breadcrumb">HỌC PHẦN / CHI TIẾT</span><h2>'+esc(course['name'])+'</h2><p>Thông tin học phần và kết quả của bạn</p></div><a class="primary-link" href="/courses">Danh sách học phần</a></div><section class="card"><div class="card-heading">'+icon('book')+' Kết quả học tập</div><div class="profile"><div class="subject-icon">'+icon('book')+'</div><div><strong>'+esc(course['name'])+'</strong><p>Điểm học phần: <strong>'+('Chưa có điểm' if course['grade'] is None else esc(course['grade']))+'</strong></p></div></div></section>'
+                    return respond(start_response,200,page('My course',content))
             if not allowed: return deny('record_access','course:'+str(cid))
             course=db.execute('SELECT name,lecturer_id FROM courses WHERE id=?',(cid,)).fetchone()
             if not course: return respond(start_response,404,'Not found')

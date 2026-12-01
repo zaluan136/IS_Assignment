@@ -107,3 +107,17 @@ Tài khoản PostgreSQL `university_app` không sở hữu bảng, không có qu
 - `static/`: CSS, JavaScript, logo; có thể đặt ảnh trường vào `static/campus.jpg`.
 
 Bài nộp còn cần báo cáo PDF 5–10 trang, ảnh bằng chứng của nhóm, bảng đóng góp cá nhân, lịch sử commit thực tế và video tối đa 8 phút. Không dùng kết quả mẫu hoặc ảnh minh họa để giả làm bằng chứng đã thực hiện.
+
+## 7. Thêm điểm và điểm danh minh họa
+
+Sau khi đã thiết lập PostgreSQL và đặt `DATABASE_URL`, có thể thêm điểm giữa kỳ, bài tập, cuối kỳ và điểm danh minh họa cho SV01–SV03 bằng lệnh:
+
+```powershell
+.\.venv\Scripts\python source/seed_example_grades.py
+```
+
+Script chỉ thêm những mục còn thiếu; không ghi đè điểm đã có. Nếu một sinh viên đã có bất kỳ điểm danh nào của một môn, script không thêm điểm danh mẫu cho cặp sinh viên–môn đó. Ngày và số buổi là dữ liệu giả. Trên bộ mẫu trống, tổng điểm bốn môn của mỗi sinh viên bằng 32,6; nếu đã có dữ liệu trước thì kết quả có thể khác. Không dùng lệnh này cho dữ liệu thực.
+
+Các tệp cần nộp trong thư mục `database/` gồm `schema.sql` (PostgreSQL) và `seed-data.sql`. Tệp `seed-data.sql` phụ thuộc tài khoản đã được tạo trước; mật khẩu băm và dữ liệu người dùng mẫu được tạo bởi `source/init_db.py`, rồi `source/setup_postgres.py` chuyển sang PostgreSQL. Muốn tạo điểm thành phần minh họa thì dùng thêm `source/seed_example_grades.py`. Không nộp mật khẩu PostgreSQL hay database chứa dữ liệu thật.
+
+Hướng dẫn riêng cho macOS: xem `HUONG_DAN_MAC.md`.

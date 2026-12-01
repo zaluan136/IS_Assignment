@@ -267,3 +267,18 @@ Bộ kiểm thử có sửa dữ liệu, vì vậy phải chạy trên bản sao
 | NET101 | Thứ 5, ca 4: 15:45–18:15 |
 
 Đây là lịch giả, không phải thời khóa biểu thật của trường. Các môn khác dùng biểu mẫu nhập ngày và tuần thủ công. Quyền ghi vẫn được kiểm tra phía server; mọi thay đổi được ghi vào audit.
+
+## Cập nhật bản đã có database: trạng thái đi trễ
+
+Nếu database PostgreSQL được tạo trước khi có trạng thái **Đi trễ**, dừng ứng dụng, sao lưu database rồi chạy lệnh sau **một lần**, sử dụng tài khoản chủ sở hữu database. Không chạy lại `setup_postgres.py` trên database đang có dữ liệu. Lệnh giữ nguyên dữ liệu điểm danh; có thể chạy lại an toàn. Nếu tạo database mới từ bản này thì không cần bước này.
+
+Trên Windows CMD, đặt URL bằng đúng mật khẩu PostgreSQL của bạn (mã hóa ký tự đặc biệt trong URL), rồi chạy:
+
+```cmd
+set "DATABASE_OWNER_URL=postgresql://postgres:MAT_KHAU_DA_MA_HOA@localhost:5432/university"
+.venv\Scripts\python source\migrate_attendance_late.py
+```
+
+Trên PowerShell dùng `$env:DATABASE_OWNER_URL="postgresql://postgres:MAT_KHAU_DA_MA_HOA@localhost:5432/university"` rồi chạy `.\.venv\Scripts\python source\migrate_attendance_late.py`. Trên macOS đặt `export DATABASE_OWNER_URL='...'` theo hướng dẫn chủ sở hữu database phía trên rồi chạy `.venv/bin/python source/migrate_attendance_late.py`. Sau đó khởi động lại ứng dụng.
+
+QT1 = (số buổi có mặt + 0,5 × số buổi đi trễ) / tổng số buổi đã điểm danh × 10; vắng mặt tính 0. Chưa điểm danh không tính vào mẫu số. Điểm tổng được tính từ các điểm thành phần; đường cập nhật tổng điểm cũ `/grade` đã ngừng hoạt động.

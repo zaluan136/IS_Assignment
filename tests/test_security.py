@@ -97,6 +97,36 @@ class SecurityTests(unittest.TestCase):
                 with app.connect() as db:
                     count=db.execute("SELECT COUNT(*) FROM audit WHERE actor=? AND event=? AND result='denied'",('GV01',event)).fetchone()[0]
                     self.assertGreaterEqual(count,4)
+    def test_retired_total_endpoint_does_not_modify_data(self):
+        _,c,t=self.login('GV01')
+        with app.connect() as db:
+            before=db.execute('SELECT grade FROM enrollments WHERE student_id=1 AND course_id=1').fetchone()[0]
+        self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=4)['status'],410)
+        with app.connect() as db:
+            self.assertEqual(db.execute('SELECT grade FROM enrollments WHERE student_id=1 AND course_id=1').fetchone()[0],before)
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='grade_modify' AND result='denied' AND details='legacy endpoint retired'").fetchone())
+    def test_attendance_rejections_are_logged(self):
+        _,c,t=self.login('GV01')
+        tests=[({'course_id':1,'week':16,'s_1':'present'},400),({'course_id':1,'week':1,'s_1':'bad'},400),({'course_id':1,'week':1},400),({'course_id':1,'week':1,'s_1':'x'*17000},413)]
+        for fields,status in tests:
+            self.assertEqual(self.post('/attendance/bulk',c,t,**fields)['status'],status)
+        self.assertEqual(self.request('/attendance/bulk','POST',[('csrf',t),('course_id',1),('week',1),('s_1','present'),('s_1','absent')],c)['status'],400)
+        with app.connect() as db:
+            rows=db.execute("SELECT details FROM audit WHERE actor=? AND event=? AND result='denied'",('GV01','attendance_update')).fetchall()
+            details={row['details'] for row in rows}
+            self.assertTrue({'invalid course or week','invalid attendance input','invalid roster size','request too large','duplicate fields'} <= details)
+    def test_late_attendance_score_and_permissions(self):
+        with psycopg.connect(os.environ['TEST_OWNER_URL']) as db: db.execute('DELETE FROM attendance WHERE student_id=1 AND course_id=1')
+        _,teacher,token=self.login('GV01'); _,other,other_token=self.login('GV02'); _,student,student_token=self.login('SV01')
+        self.assertEqual(self.post('/attendance/bulk',teacher,token,course_id=1,week=1,s_1='late')['status'],303)
+        self.assertEqual(self.post('/attendance/bulk',other,other_token,course_id=1,week=1,s_1='present')['status'],403)
+        self.assertEqual(self.post('/attendance/bulk',student,student_token,course_id=1,week=1,s_1='present')['status'],403)
+        self.assertEqual(self.post('/attendance',teacher,token,student_id=1,course_id=1,lesson_date='2026-09-14',week=2,status='present')['status'],303)
+        for path,field in [('/progress','mark2'),('/homework','score'),('/final-exam','score')]:
+            self.assertEqual(self.post(path,teacher,token,student_id=1,course_id=1,**{field:10})['status'],303)
+        with app.connect() as db: self.assertEqual(app.computed_grade(db,1,1),9.5)
+        self.assertIn('Đi trễ',self.request('/courses/1',cookie=student)['body'])
+        self.assertIn('Đã lưu: Đi trễ',self.request('/courses/1',cookie=teacher)['body'])
     def test_database_least_privilege(self):
         for statement in ('UPDATE audit SET result=\'changed\'', 'DELETE FROM audit', 'TRUNCATE audit', 'DROP TABLE audit'):
             with self.assertRaises(psycopg.Error):
@@ -138,8 +168,8 @@ class SecurityTests(unittest.TestCase):
     def test_09_assigned_roster(self):
         _,c,_=self.login('GV01'); self.assertEqual(self.request('/courses/1',cookie=c)['status'],200)
     def test_10_assigned_grade_and_log(self):
-        _,c,t=self.login('GV01'); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=8.5)['status'],303)
-        with app.connect() as db: self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='grade_modify' AND result='success'").fetchone())
+        _,c,t=self.login('GV01'); self.assertEqual(self.post('/progress',c,t,student_id=1,course_id=1,mark2=8.5)['status'],303)
+        with app.connect() as db: self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='progress_update' AND result='success'").fetchone())
     def test_11_unassigned_grade_unchanged(self):
         before=self.grade(); _,c,t=self.login('GV01'); self.assertEqual(self.post('/grade',c,t,student_id=2,course_id=2,grade=1)['status'],403); self.assertEqual(before,self.grade())
     def test_12_registrar_enroll(self):

@@ -41,12 +41,12 @@ def computed_grade(db, sid, cid):
     required=('attendance','progress_marks','homework_marks','final_exam')
     for table_name in required:
         if not table_exists(db,table_name): return None
-    a=db.execute("SELECT COUNT(*) AS total, SUM(CASE WHEN status='present' THEN 1 ELSE 0 END) AS present FROM attendance WHERE student_id=? AND course_id=?",(sid,cid)).fetchone()
+    a=db.execute("SELECT COUNT(*) AS total, SUM(CASE WHEN status='present' THEN 1.0 WHEN status='late' THEN 0.5 ELSE 0 END) AS present FROM attendance WHERE student_id=? AND course_id=?",(sid,cid)).fetchone()
     middle=db.execute('SELECT mark2 FROM progress_marks WHERE student_id=? AND course_id=?',(sid,cid)).fetchone()
     homework=db.execute('SELECT score FROM homework_marks WHERE student_id=? AND course_id=?',(sid,cid)).fetchone()
     final=db.execute('SELECT score FROM final_exam WHERE student_id=? AND course_id=?',(sid,cid)).fetchone()
     if not a['total'] or not middle or middle['mark2'] is None or not homework or not final: return None
-    return round((a['present']/a['total']*10)*.2 + homework['score']*.1 + middle['mark2']*.2 + final['score']*.5,2)
+    return round((float(a['present'])/a['total']*10)*.2 + homework['score']*.1 + middle['mark2']*.2 + final['score']*.5,2)
 
 def esc(value): return html.escape(str(value),quote=True)
 ui_context = ContextVar('ui_context', default=None)
@@ -101,11 +101,6 @@ def application(env, start_response):
     try:
         db=connect(); method=env.get('REQUEST_METHOD','GET'); path=env.get('PATH_INFO','/')
         if method not in ('GET','POST'): return respond(start_response,405,'Method not allowed')
-        if int(env.get('CONTENT_LENGTH') or 0)>16384: return respond(start_response,413,'Request too large')
-        raw=env['wsgi.input'].read(int(env.get('CONTENT_LENGTH') or 0)) if method=='POST' else b''
-        parsed_data=parse_qs(raw.decode('utf-8'),keep_blank_values=True,max_num_fields=400 if path=='/attendance/bulk' else 30)
-        if path=='/attendance/bulk' and any(len(v)!=1 for v in parsed_data.values()): return respond(start_response,400,'Invalid form')
-        data={k:v[-1] for k,v in parsed_data.items()}
         try:
             cookie=SimpleCookie(); cookie.load(env.get('HTTP_COOKIE','')); token=cookie['session'].value if 'session' in cookie else ''
         except Exception: token=''
@@ -116,6 +111,21 @@ def application(env, start_response):
         uid=session['user_id'] if session else None
         roles={r['role'] for r in db.execute('SELECT role FROM roles WHERE user_id=?',(uid,))} if uid else set()
         csrf=session['csrf'] if session else ''
+        protected_events={'/grade':'grade_modify','/progress':'progress_update','/homework':'homework_update','/final-exam':'final_exam_update','/attendance':'attendance_update','/attendance/bulk':'attendance_update'}
+        def reject_early(status, message, detail):
+            if method=='POST' and path in protected_events:
+                audit(db,user or 'anonymous',protected_events[path],'resource','denied',detail); db.commit()
+            return respond(start_response,status,message)
+        try: length=int(env.get('CONTENT_LENGTH') or 0)
+        except ValueError: return reject_early(400,'Invalid request','invalid content length')
+        if length<0: return reject_early(400,'Invalid request','invalid content length')
+        if length>16384: return reject_early(413,'Request too large','request too large')
+        try:
+            raw=env['wsgi.input'].read(length) if method=='POST' else b''
+            parsed_data=parse_qs(raw.decode('utf-8'),keep_blank_values=True,max_num_fields=400 if path=='/attendance/bulk' else 30)
+        except (UnicodeError,ValueError): return reject_early(400,'Invalid request','invalid form')
+        if path=='/attendance/bulk' and any(len(v)!=1 for v in parsed_data.values()): return reject_early(400,'Invalid form','duplicate fields')
+        data={k:v[-1] for k,v in parsed_data.items()}
         if path=='/login' and method=='GET':
             return respond(start_response,200,page('University Records — Login',form('/login','', '<label>Tên đăng nhập</label><div class="input-icon">'+icon('user')+field('username')+'</div><label>Mật khẩu</label><div class="input-icon">'+icon('lock')+field('password',typ='password')+'</div>','Sign in')))
         if path=='/login' and method=='POST':
@@ -130,7 +140,6 @@ def application(env, start_response):
             audit(db,name,'login','account','success'); db.commit()
             cookie_value='session='+token+'; Path=/; HttpOnly; SameSite=Strict'+('; Secure' if os.environ.get('COOKIE_SECURE')=='1' else '')
             return redirect(start_response,'/',[('Set-Cookie',cookie_value)])
-        protected_events={'/grade':'grade_modify','/progress':'progress_update','/homework':'homework_update','/final-exam':'final_exam_update','/attendance':'attendance_update','/attendance/bulk':'attendance_update'}
         if not session:
             if method=='POST' and path in protected_events:
                 audit(db,'anonymous',protected_events[path],'resource','denied','unauthenticated'); db.commit()
@@ -274,10 +283,10 @@ def application(env, start_response):
                         exam=db.execute('SELECT score FROM final_exam WHERE student_id=? AND course_id=?',(sid,cid)).fetchone() if has_exam else None
                         sessions=db.execute('SELECT lesson_date,week,status FROM attendance WHERE student_id=? AND course_id=? ORDER BY lesson_date',(sid,cid)).fetchall()
                         show=lambda value: 'Chưa có' if value is None else esc(value)
-                        present=sum(r['status']=='present' for r in sessions)
+                        present=sum(1 if r['status']=='present' else 0.5 if r['status']=='late' else 0 for r in sessions)
                         qt1=(round(present/len(sessions)*10,2) if sessions else None)
                         content+='<div class="grade-detail"><section class="card"><div class="card-heading">QT1 — Điểm danh (20%)</div><span class="grade-value">'+show(qt1)+'</span></section><section class="card"><div class="card-heading">Giữa kỳ (20%)</div><span class="grade-value">'+show(marks['mark2'] if marks else None)+'</span></section><section class="card"><div class="card-heading">QT2 — Bài tập (10%)</div><span class="grade-value">'+show(homework['score'] if homework else None)+'</span></section><section class="card"><div class="card-heading">Cuối kỳ (50%)</div><span class="grade-value">'+show(exam['score'] if exam else None)+'</span></section></div><section class="card"><div class="card-heading">Điểm danh theo buổi</div>'
-                        content+=('<div class="table-wrap"><table><tr><th>Tuần</th><th>Ngày học</th><th>Trạng thái</th></tr>'+''.join('<tr><td>'+str(r['week'])+'</td><td>'+esc(r['lesson_date'])+'</td><td>'+('Có mặt' if r['status']=='present' else 'Vắng mặt')+'</td></tr>' for r in sessions)+'</table></div>' if sessions else '<p>Chưa có dữ liệu điểm danh.</p>')+'</section>'
+                        content+=('<div class="table-wrap"><table><tr><th>Tuần</th><th>Ngày học</th><th>Trạng thái</th></tr>'+''.join('<tr><td>'+str(r['week'])+'</td><td>'+esc(r['lesson_date'])+'</td><td>'+{'present':'Có mặt','late':'Đi trễ','absent':'Vắng mặt'}[r['status']]+'</td></tr>' for r in sessions)+'</table></div>' if sessions else '<p>Chưa có dữ liệu điểm danh.</p>')+'</section>'
                     else: content+='<p>Chạy cập nhật cơ sở dữ liệu để sử dụng điểm quá trình và điểm danh.</p>'
                     return respond(start_response,200,page('My course',content))
             if not allowed: return deny('record_access','course:'+str(cid))
@@ -285,15 +294,11 @@ def application(env, start_response):
             if not course: return respond(start_response,404,'Not found')
             rows=db.execute('SELECT s.id,s.name,u.username,e.grade FROM students s JOIN users u ON u.id=s.user_id JOIN enrollments e ON e.student_id=s.id WHERE e.course_id=? ORDER BY s.id',(cid,)).fetchall()
             can_edit='lecturer' in roles and course['lecturer_id']==uid
-            has_mark_tables=table_exists(db,'homework_marks')
             body=''
             for row in rows:
                 total=computed_grade(db,row['id'],cid)
                 grade='Chưa đủ dữ liệu' if total is None else esc(total)
-                if can_edit and not has_mark_tables:
-                    fields='<input type="hidden" name="student_id" value="'+str(row['id'])+'"><input type="hidden" name="course_id" value="'+str(cid)+'"><input class="grade-input" name="grade" type="number" min="0" max="10" step="0.1" value="'+('' if row['grade'] is None else esc(row['grade']))+'" aria-label="Điểm của '+esc(row['name'])+'" required>'
-                    action=form('/grade',csrf,fields,'Set grade')
-                else: action=grade
+                action=grade
                 body+='<tr><td>'+esc(row['username'])+'</td><td>'+esc(row['name'])+'</td><td>'+action+'</td></tr>'
             panel='<div class="dashboard-head"><div><span class="breadcrumb">HỌC PHẦN / DANH SÁCH LỚP</span><h2>'+esc(course['name'])+'</h2><p>'+str(len(rows))+' sinh viên đã đăng ký</p></div><span class="status-chip">'+('Được phép cập nhật điểm' if can_edit else 'Chỉ xem')+'</span></div><div class="card"><div class="card-heading">'+icon('users')+' Danh sách sinh viên</div><div class="table-wrap"><table><tr><th>Mã sinh viên</th><th>Họ và tên</th><th>Điểm tổng kết'+(' (tự tính)' if can_edit else '')+'</th></tr>'+body+'</table></div></div>'
             has_attendance=all(table_exists(db,n) for n in ('progress_marks','attendance'))
@@ -317,29 +322,30 @@ def application(env, start_response):
                     for r in rows:
                         selected=statuses.get(r['id']); key='s_'+str(r['id'])
                         present=' checked' if selected=='present' else ''
+                        late=' checked' if selected=='late' else ''
                         absent=' checked' if selected=='absent' else ''
-                        roster+='<tr><td>'+esc(r['username'])+'</td><td>'+esc(r['name'])+'</td><td><label class="attendance-choice"><input type="radio" name="'+key+'" value="present"'+present+'> Có mặt</label></td><td><label class="attendance-choice"><input type="radio" name="'+key+'" value="absent"'+absent+'> Vắng mặt</label></td><td>'+('Chưa điểm danh' if selected is None else ('Đã lưu: Có mặt' if selected=='present' else 'Đã lưu: Vắng mặt'))+'</td></tr>'
-                    bulk='<form method="post" action="/attendance/bulk" class="bulk-attendance"><input type="hidden" name="csrf" value="'+esc(csrf)+'"><input type="hidden" name="course_id" value="'+str(cid)+'"><input type="hidden" name="week" value="'+str(week)+'"><div class="attendance-toolbar"><button type="button" data-attendance-all>Chọn tất cả có mặt</button><span>Kiểm tra lại trước khi lưu</span></div><div class="table-wrap"><table><tr><th>Mã sinh viên</th><th>Họ và tên</th><th>Có mặt</th><th>Vắng mặt</th><th>Trạng thái đã lưu</th></tr>'+roster+'</table></div><p class="attendance-hint">Những sinh viên chưa chọn sẽ giữ nguyên trạng thái hiện tại; không tự tính là vắng.</p><button type="submit">Lưu điểm danh tuần '+str(week)+'</button></form>'
+                        roster+='<tr><td>'+esc(r['username'])+'</td><td>'+esc(r['name'])+'</td><td><label class="attendance-choice"><input type="radio" name="'+key+'" value="present"'+present+'> Có mặt</label></td><td><label class="attendance-choice"><input type="radio" name="'+key+'" value="late"'+late+'> Đi trễ</label></td><td><label class="attendance-choice"><input type="radio" name="'+key+'" value="absent"'+absent+'> Vắng mặt</label></td><td>'+('Chưa điểm danh' if selected is None else ('Đã lưu: '+{'present':'Có mặt','late':'Đi trễ','absent':'Vắng mặt'}[selected]))+'</td></tr>'
+                    bulk='<form method="post" action="/attendance/bulk" class="bulk-attendance"><input type="hidden" name="csrf" value="'+esc(csrf)+'"><input type="hidden" name="course_id" value="'+str(cid)+'"><input type="hidden" name="week" value="'+str(week)+'"><div class="attendance-toolbar"><button type="button" data-attendance-all>Chọn tất cả có mặt</button><span>Kiểm tra lại trước khi lưu</span></div><div class="table-wrap"><table><tr><th>Mã sinh viên</th><th>Họ và tên</th><th>Có mặt</th><th>Đi trễ</th><th>Vắng mặt</th><th>Trạng thái đã lưu</th></tr>'+roster+'</table></div><p class="attendance-hint">Đi trễ tính 0,5 buổi có mặt. Sinh viên chưa chọn giữ nguyên trạng thái; không tự tính là vắng.</p><button type="submit">Lưu điểm danh tuần '+str(week)+'</button></form>'
                     attendance_panel='<div class="card-heading">Điểm danh cả lớp</div><p class="attendance-hint">Lịch minh họa · '+esc(weekday)+' · '+esc(shift)+' · mỗi tuần một buổi</p>'+select_week+'<div class="lesson-info">Tuần '+str(week)+' · Ngày '+esc(date.fromisoformat(lesson).strftime('%d/%m/%Y'))+' · '+esc(shift)+'</div>'+bulk
                 else:
-                    attendance_panel='<div class="card-heading">Điểm danh theo buổi</div><p>Học phần này chưa có lịch mẫu. Dùng biểu mẫu bên dưới để nhập ngày và tuần.</p>'+form('/attendance',csrf,common+'<input type="date" name="lesson_date" required><input type="number" name="week" min="1" max="52" placeholder="Tuần" required><select name="status"><option value="present">Có mặt</option><option value="absent">Vắng mặt</option></select>','Lưu điểm danh')
+                    attendance_panel='<div class="card-heading">Điểm danh theo buổi</div><p>Học phần này chưa có lịch mẫu. Dùng biểu mẫu bên dưới để nhập ngày và tuần.</p>'+form('/attendance',csrf,common+'<input type="date" name="lesson_date" required><input type="number" name="week" min="1" max="52" placeholder="Tuần" required><select name="status"><option value="present">Có mặt</option><option value="late">Đi trễ</option><option value="absent">Vắng mặt</option></select>','Lưu điểm danh')
                 panel+='<section class="card"><div class="card-heading">Điểm giữa kỳ (20%)</div>'+form('/progress',csrf,progress,'Lưu điểm giữa kỳ')+'</section>'+('<section class="card"><div class="card-heading">QT2 — Điểm bài tập</div>'+form('/homework',csrf,homework_fields,'Lưu điểm bài tập')+'</section>' if table_exists(db,'homework_marks') else '')+'<section class="card" id="diem-danh">'+attendance_panel+'</section>'+('<section class="card"><div class="card-heading">Điểm cuối kỳ</div>'+form('/final-exam',csrf,exam_fields,'Lưu điểm cuối kỳ')+'</section>' if table_exists(db,'final_exam') else '<p>Cần chạy cập nhật cơ sở dữ liệu để nhập điểm cuối kỳ.</p>')
             return respond(start_response,200,page('Course roster',panel))
         if path=='/attendance/bulk' and method=='POST':
             course_id=data.get('course_id',''); week_arg=data.get('week','')
-            if not course_id.isdigit() or not week_arg.isdigit() or not 1<=int(week_arg)<=15: return respond(start_response,400,'Dữ liệu không hợp lệ')
+            if not course_id.isascii() or not course_id.isdigit() or len(course_id)>9 or not week_arg.isascii() or not week_arg.isdigit() or len(week_arg)>2 or not 1<=int(week_arg)<=15: return reject('attendance_update','resource',400,'Dữ liệu không hợp lệ','invalid course or week')
             cid,week=int(course_id),int(week_arg); target='course:'+str(cid)
             course=db.execute('SELECT code FROM courses WHERE id=? AND lecturer_id=?',(cid,uid)).fetchone() if 'lecturer' in roles else None
             if not course: return deny('attendance_update',target)
             lesson=demo_lesson(course['code'],week)
-            if not lesson: return respond(start_response,400,'Học phần chưa có lịch mẫu')
+            if not lesson: return reject('attendance_update',target,400,'Học phần chưa có lịch mẫu','missing schedule')
             selected={}
             for key,value in data.items():
                 if key in ('csrf','course_id','week'): continue
                 match=re.fullmatch(r's_([1-9][0-9]{0,8})',key)
-                if not match or value not in ('present','absent'): return respond(start_response,400,'Dữ liệu không hợp lệ')
+                if not match or value not in ('present','late','absent'): return reject('attendance_update',target,400,'Dữ liệu không hợp lệ','invalid attendance input')
                 selected[int(match.group(1))]=value
-            if not selected or len(selected)>150: return respond(start_response,400,'Chọn ít nhất một sinh viên; tối đa 150 sinh viên mỗi lần')
+            if not selected or len(selected)>150: return reject('attendance_update',target,400,'Chọn ít nhất một sinh viên; tối đa 150 sinh viên mỗi lần','invalid roster size')
             enrolled={r['student_id'] for r in db.execute('SELECT student_id FROM enrollments WHERE course_id=?',(cid,))}
             if not set(selected).issubset(enrolled): return deny('attendance_update',target)
             for sid,status in selected.items():
@@ -373,7 +379,7 @@ def application(env, start_response):
                 day=data.get('lesson_date',''); week=data.get('week',''); status=data.get('status','')
                 try: parsed=date.fromisoformat(day)
                 except ValueError: return reject(event,target,400,'Invalid date','invalid input')
-                if parsed.isoformat()!=day or not week.isdigit() or not 1<=int(week)<=52 or status not in ('present','absent'): return reject(event,target,400,'Invalid attendance','invalid input')
+                if parsed.isoformat()!=day or not week.isdigit() or not 1<=int(week)<=52 or status not in ('present','late','absent'): return reject(event,target,400,'Invalid attendance','invalid input')
                 db.execute('INSERT INTO attendance VALUES(?,?,?,?,?) ON CONFLICT(student_id,course_id,lesson_date) DO UPDATE SET week=excluded.week,status=excluded.status',(sid,cid,day,int(week),status))
             audit(db,user,event,target,'success'); db.commit(); return redirect(start_response,'/courses/'+str(cid))
         if path=='/enroll' and method=='POST':
@@ -389,9 +395,7 @@ def application(env, start_response):
             try: grade=float(data.get('grade',''))
             except ValueError: return reject('grade_modify',target,400,'Invalid grade','invalid input')
             if not 0<=grade<=10: return reject('grade_modify',target,400,'Invalid grade','invalid input')
-            result=db.execute('UPDATE enrollments SET grade=? WHERE student_id=? AND course_id=?',(grade,sid,cid))
-            if not result.rowcount: return reject('grade_modify',target,404,'Enrollment not found','not enrolled')
-            audit(db,user,'grade_modify',target,'success'); db.commit(); return redirect(start_response,'/courses/'+str(cid))
+            return reject('grade_modify',target,410,'Không thể sửa trực tiếp điểm tổng kết. Hãy cập nhật điểm thành phần và điểm danh.','legacy endpoint retired')
         if path=='/audit' and method=='GET':
             if 'auditor' not in roles: return deny()
             rows=db.execute('SELECT id,timestamp,actor,event,target,result,details FROM audit ORDER BY id DESC LIMIT 500').fetchall()
@@ -444,7 +448,7 @@ def application(env, start_response):
 
 def respond(start,status,body,headers=None):
     if isinstance(body,str): body=page(str(status),esc(body))
-    names={200:'OK',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',405:'Method Not Allowed',413:'Payload Too Large',500:'Internal Server Error'}
+    names={200:'OK',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',405:'Method Not Allowed',410:'Gone',413:'Payload Too Large',500:'Internal Server Error'}
     start(f'{status} {names[status]}',[('Content-Type','text/html; charset=utf-8'),('Content-Length',str(len(body))),('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")]+(headers or [])); return [body]
 def redirect(start,path,headers=None):
     start('303 See Other',[('Location',path),('Cache-Control','no-store')]+(headers or [])); return [b'']

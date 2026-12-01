@@ -52,9 +52,9 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(self.post('/progress',other,t,student_id=1,course_id=1,mark1=1,mark2=1)['status'],403)
         self.assertEqual(self.post('/attendance',student,sc,student_id=1,course_id=1,lesson_date='2026-01-06',week=2,status='absent')['status'],403)
         body=self.request('/courses/1',cookie=student)['body']
-        self.assertIn('2026-01-05',body); self.assertIn('Quá trình 1',body)
+        self.assertIn('2026-01-05',body); self.assertIn('QT1 — Điểm danh',body)
         with app.connect() as db:
-            self.assertEqual(db.execute('SELECT mark1 FROM progress_marks WHERE student_id=1 AND course_id=1').fetchone()[0],8)
+            self.assertEqual(db.execute('SELECT mark2 FROM progress_marks WHERE student_id=1 AND course_id=1').fetchone()[0],9)
             self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='attendance_update' AND result='denied'").fetchone())
     def test_final_exam_scoped(self):
         _,lecturer,csrf=self.login('GV01'); _,other,t=self.login('GV02'); _,student,_=self.login('SV01')
@@ -62,6 +62,16 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(self.post('/final-exam',other,t,student_id=1,course_id=1,score=2)['status'],403)
         self.assertIn('Cuối kỳ',self.request('/courses/1',cookie=student)['body'])
         with app.connect() as db: self.assertEqual(db.execute('SELECT score FROM final_exam WHERE student_id=1 AND course_id=1').fetchone()[0],8.5)
+    def test_weighted_total(self):
+        with app.connect() as db: db.execute('DELETE FROM attendance WHERE student_id=1 AND course_id=1')
+        _,c,t=self.login('GV01'); common={'student_id':1,'course_id':1}
+        self.assertEqual(self.post('/attendance',c,t,**common,lesson_date='2026-02-01',week=1,status='present')['status'],303)
+        self.assertEqual(self.post('/attendance',c,t,**common,lesson_date='2026-02-08',week=2,status='absent')['status'],303)
+        self.assertEqual(self.post('/progress',c,t,**common,mark2=8)['status'],303)
+        self.assertEqual(self.post('/homework',c,t,**common,score=9)['status'],303)
+        self.assertEqual(self.post('/final-exam',c,t,**common,score=7)['status'],303)
+        with app.connect() as db: self.assertEqual(app.computed_grade(db,1,1),7.0)
+        _,student,_=self.login('SV01'); self.assertIn('7.0',self.request('/courses/1',cookie=student)['body'])
     def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
     def test_02_wrong_password_generic(self):
         a=self.login('SV01','wrong')[0]; b=self.login('unknown','wrong')[0]

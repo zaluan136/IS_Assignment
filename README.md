@@ -46,3 +46,7 @@ Prepare your own 5–10 page report, screenshots, individual contribution statem
 ## Giao diện tiếng Việt
 
 Các tệp giao diện nằm trong `static/style.css` và `static/app.js`. Để hiển thị đúng ảnh trường và logo, đặt ảnh trường dạng JPEG tại `static/campus.jpg`, logo gốc dạng PNG tại `static/logo.png`; nếu chưa có tệp, trang sử dụng nền đỏ và chữ TDTU thay thế. Logo được lấy từ trang Đại học Tôn Đức Thắng. Ảnh trường chưa đi kèm; thêm tệp campus.jpg theo hướng dẫn ở trên. Giao diện tuân theo quyền đã cấp ở máy chủ; thanh điều hướng chỉ hiển thị chức năng có liên quan đến vai trò.
+
+### Update sample profiles and courses in an existing database
+
+Back up `data/app.db` first, then run `python source/update_demo_accounts.py` followed by `python source/update_sample_data.py`. The latter stops without committing if course IDs are occupied by different courses or a sample enrollment contains an edited nonmatching grade. Sample phone numbers and email addresses are fictional; the shared sample password is for local demos only.

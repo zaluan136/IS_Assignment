@@ -27,6 +27,11 @@ class SecurityTests(unittest.TestCase):
     def post(self,path,cookie,csrf,**data): return self.request(path,'POST',dict(data,csrf=csrf),cookie)
     def grade(self):
         with app.connect() as db: return db.execute('SELECT grade FROM enrollments WHERE student_id=2 AND course_id=2').fetchone()[0]
+    def test_00_sample_data(self):
+        with app.connect() as db:
+            totals=db.execute('SELECT student_id, SUM(grade) FROM enrollments GROUP BY student_id ORDER BY student_id').fetchall()
+            self.assertEqual([tuple(row) for row in totals],[(1,32.0),(2,32.0),(3,32.0)])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM courses WHERE lecturer_id IN (3,7)').fetchone()[0],4)
     def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
     def test_02_wrong_password_generic(self):
         a=self.login('SV01','wrong')[0]; b=self.login('unknown','wrong')[0]
@@ -54,6 +59,7 @@ class SecurityTests(unittest.TestCase):
     def test_11_unassigned_grade_unchanged(self):
         before=self.grade(); _,c,t=self.login('GV01'); self.assertEqual(self.post('/grade',c,t,student_id=2,course_id=2,grade=1)['status'],403); self.assertEqual(before,self.grade())
     def test_12_registrar_enroll(self):
+        with app.connect() as db: db.execute('DELETE FROM enrollments WHERE student_id=1 AND course_id=2')
         _,c,t=self.login('GVU01'); self.assertEqual(self.post('/enroll',c,t,student_id=1,course_id=2)['status'],303)
     def test_13_registrar_grade_denied(self):
         _,c,t=self.login('GVU01'); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=2)['status'],403)

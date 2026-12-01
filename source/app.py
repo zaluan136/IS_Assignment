@@ -30,7 +30,7 @@ def audit(db, actor, event, target, result, details=''):
 def esc(value): return html.escape(str(value),quote=True)
 ui_context = ContextVar('ui_context', default=None)
 TITLES = {'University Records — Login':'Đăng nhập', 'Login failed':'Đăng nhập không thành công', 'University Records':'Tổng quan', 'Students':'Hồ sơ sinh viên', 'Student record':'Hồ sơ sinh viên', 'Courses':'Học phần', 'My course':'Học phần của tôi', 'Course roster':'Danh sách sinh viên', 'Audit log':'Nhật ký bảo mật', 'Role assignments':'Cấu hình vai trò', 'Administration':'Tài khoản và phân quyền'}
-LABELS = {'Sign in':'Đăng nhập','Log out':'Đăng xuất','Create student':'Tạo hồ sơ sinh viên','Update':'Cập nhật','Enroll student':'Đăng ký học phần','Set grade':'Cập nhật điểm','Create user':'Tạo tài khoản','Change role':'Thay đổi vai trò','Disable user':'Vô hiệu hóa','Home':'Trang chủ','Students':'Hồ sơ sinh viên','Courses':'Học phần','Audit':'Nhật ký bảo mật','Administration':'Quản trị','Access policy':'Cấu hình vai trò','Enrollments and grades':'Học phần và điểm','id':'Mã','name':'Họ và tên / Học phần','email':'Email','grade':'Điểm','lecturer_id':'Mã giảng viên','timestamp':'Thời gian','actor':'Người thực hiện','event':'Sự kiện','target':'Đối tượng','result':'Kết quả','details':'Chi tiết','username':'Tên đăng nhập','password':'Mật khẩu','disabled':'Vô hiệu hóa','role':'Vai trò','user_id':'Mã tài khoản','student_id':'Mã sinh viên','course_id':'Mã học phần','New email':'Email mới','Name':'Họ và tên','Existing user ID':'Mã tài khoản','Grade 0–10':'Điểm từ 0 đến 10'}
+LABELS = {'Sign in':'Đăng nhập','Log out':'Đăng xuất','Create student':'Tạo hồ sơ sinh viên','Update':'Cập nhật','Enroll student':'Đăng ký học phần','Set grade':'Cập nhật điểm','Create user':'Tạo tài khoản','Change role':'Thay đổi vai trò','Disable user':'Vô hiệu hóa','Home':'Trang chủ','Students':'Hồ sơ sinh viên','Courses':'Học phần','Audit':'Nhật ký bảo mật','Administration':'Quản trị','Access policy':'Cấu hình vai trò','Enrollments and grades':'Học phần và điểm','id':'Mã','name':'Họ và tên / Học phần','email':'Email','grade':'Điểm','code':'Mã học phần','credits':'Số tín chỉ','lecturer_id':'Mã giảng viên','timestamp':'Thời gian','actor':'Người thực hiện','event':'Sự kiện','target':'Đối tượng','result':'Kết quả','details':'Chi tiết','username':'Tên đăng nhập','password':'Mật khẩu','disabled':'Vô hiệu hóa','role':'Vai trò','user_id':'Mã tài khoản','student_id':'Mã sinh viên','course_id':'Mã học phần','New email':'Email mới','Name':'Họ và tên','Existing user ID':'Mã tài khoản','Grade 0–10':'Điểm từ 0 đến 10'}
 def label(value): return LABELS.get(str(value),str(value))
 def page(title, content):
     ctx=ui_context.get(); translated=TITLES.get(title,title)
@@ -94,8 +94,9 @@ def application(env, start_response):
         if not session: return redirect(start_response,'/login')
         if method=='POST' and not hmac.compare_digest(data.get('csrf',''),csrf): return respond(start_response,403,'Invalid CSRF token')
         display_name=user
+        lecturer=None
         if 'lecturer' in roles and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='lecturers'").fetchone():
-            lecturer=db.execute('SELECT name FROM lecturers WHERE user_id=?',(uid,)).fetchone()
+            lecturer=db.execute('SELECT * FROM lecturers WHERE user_id=?',(uid,)).fetchone()
             if lecturer: display_name=lecturer['name']
         ui_context.set({'user':user,'display_name':display_name,'roles':roles,'csrf':csrf,'path':path})
         if path=='/logout' and method=='POST':
@@ -108,10 +109,11 @@ def application(env, start_response):
         if path=='/' and method=='GET':
             panels=[]
             if 'student' in roles:
-                student=db.execute('SELECT id,name,email FROM students WHERE user_id=?',(uid,)).fetchone()
+                student=db.execute('SELECT * FROM students WHERE user_id=?',(uid,)).fetchone()
                 if student:
-                    enrollments=db.execute('SELECT c.id,c.name,e.grade FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(student['id'],)).fetchall()
-                    panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+esc(user)+'</p><span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p><a class="outline-button" href="/students/'+str(student['id'])+'">Chỉnh sửa liên hệ</a></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['id','name','grade']))
+                    has_new='code' in {row['name'] for row in db.execute('PRAGMA table_info(courses)')}
+                    enrollments=db.execute('SELECT '+('c.code,c.name,c.credits,e.grade' if has_new else 'c.id,c.name,e.grade')+' FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(student['id'],)).fetchall()
+                    panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+esc(user)+'</p>'+('<p>Ngành: '+esc(student['major'])+'<br>Khoa: '+esc(student['faculty'])+'</p>' if 'major' in student.keys() else '')+'<span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p>'+('<p>Số điện thoại: '+esc(student['phone'])+'</p>' if 'phone' in student.keys() else '')+'<a class="outline-button" href="/students/'+str(student['id'])+'">Chỉnh sửa liên hệ</a></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['code','name','credits','grade'] if has_new else ['id','name','grade']))
                 else: panels.append('<div class="panel">Tài khoản chưa được liên kết với hồ sơ sinh viên.</div>')
             if 'lecturer' in roles:
                 courses=db.execute('SELECT id,name FROM courses WHERE lecturer_id=?',(uid,)).fetchall()

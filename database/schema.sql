@@ -1,0 +1,10 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)));
+CREATE TABLE roles(user_id INTEGER NOT NULL REFERENCES users(id), role TEXT NOT NULL CHECK(role IN ('student','lecturer','registrar','auditor','admin')), PRIMARY KEY(user_id,role));
+CREATE TABLE students(id INTEGER PRIMARY KEY, user_id INTEGER UNIQUE REFERENCES users(id), name TEXT NOT NULL, email TEXT NOT NULL);
+CREATE TABLE courses(id INTEGER PRIMARY KEY, name TEXT NOT NULL, lecturer_id INTEGER NOT NULL REFERENCES users(id));
+CREATE TABLE enrollments(student_id INTEGER REFERENCES students(id), course_id INTEGER REFERENCES courses(id), grade REAL CHECK(grade BETWEEN 0 AND 10), PRIMARY KEY(student_id,course_id));
+CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), csrf TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE audit(id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), actor TEXT NOT NULL, event TEXT NOT NULL, target TEXT NOT NULL, result TEXT NOT NULL, details TEXT NOT NULL DEFAULT '');
+CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;
+CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT,'audit is append-only'); END;

@@ -1,0 +1,94 @@
+import io, sqlite3, sys, tempfile, unittest
+from pathlib import Path
+from urllib.parse import urlencode
+ROOT=Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(ROOT/'source'))
+import init_db, app
+
+class SecurityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory(); app.DB_PATH=str(Path(cls.tmp.name)/'test.db')
+        init_db.initialize(app.DB_PATH,'Example-Password-2026')
+    @classmethod
+    def tearDownClass(cls): cls.tmp.cleanup()
+    def request(self,path,method='GET',data=None,cookie=''):
+        body=urlencode(data or {}).encode(); result={}
+        env={'REQUEST_METHOD':method,'PATH_INFO':path,'CONTENT_LENGTH':str(len(body)),'wsgi.input':io.BytesIO(body),'HTTP_COOKIE':cookie}
+        def start(status,headers): result.update(status=int(status.split()[0]),headers=dict(headers))
+        result['body']=b''.join(app.application(env,start)).decode()
+        return result
+    def login(self,name='alice',password='Example-Password-2026'):
+        r=self.request('/login','POST',{'username':name,'password':password})
+        if r['status']!=303: return r,'',''
+        cookie=r['headers']['Set-Cookie'].split(';')[0]; token=cookie.split('=',1)[1]
+        with app.connect() as db: csrf=db.execute('SELECT csrf FROM sessions WHERE token_hash=?',(app.hashlib.sha256(token.encode()).hexdigest(),)).fetchone()[0]
+        return r,cookie,csrf
+    def post(self,path,cookie,csrf,**data): return self.request(path,'POST',dict(data,csrf=csrf),cookie)
+    def grade(self):
+        with app.connect() as db: return db.execute('SELECT grade FROM enrollments WHERE student_id=2 AND course_id=2').fetchone()[0]
+    def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
+    def test_02_wrong_password_generic(self):
+        a=self.login('alice','wrong')[0]; b=self.login('unknown','wrong')[0]
+        self.assertEqual(a['status'],401); self.assertEqual(a['body'],b['body'])
+    def test_03_disabled_login(self):
+        with app.connect() as db: db.execute('UPDATE users SET disabled=1 WHERE id=2')
+        self.assertEqual(self.login('bob')[0]['status'],401)
+        with app.connect() as db: db.execute('UPDATE users SET disabled=0 WHERE id=2')
+    def test_04_logout_revokes(self):
+        _,c,t=self.login(); self.assertEqual(self.post('/logout',c,t)['status'],303); self.assertEqual(self.request('/students/1',cookie=c)['status'],303)
+    def test_05_hashes(self):
+        with app.connect() as db: values=db.execute('SELECT password_hash FROM users').fetchall()
+        self.assertTrue(all(x[0].startswith('pbkdf2_sha256$') and 'Example-Password-2026' not in x[0] for x in values)); self.assertEqual(len(set(x[0] for x in values)),len(values))
+    def test_06_own_grade(self):
+        _,c,_=self.login(); self.assertIn('8.5',self.request('/students/1',cookie=c)['body'])
+    def test_07_idor(self):
+        _,c,_=self.login(); self.assertEqual(self.request('/students/2',cookie=c)['status'],403)
+    def test_08_student_grade_denied(self):
+        _,c,t=self.login(); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=2)['status'],403)
+    def test_09_assigned_roster(self):
+        _,c,_=self.login('lecturer'); self.assertEqual(self.request('/courses/1',cookie=c)['status'],200)
+    def test_10_assigned_grade_and_log(self):
+        _,c,t=self.login('lecturer'); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=8.5)['status'],303)
+        with app.connect() as db: self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='grade_modify' AND result='success'").fetchone())
+    def test_11_unassigned_grade_unchanged(self):
+        before=self.grade(); _,c,t=self.login('lecturer'); self.assertEqual(self.post('/grade',c,t,student_id=2,course_id=2,grade=1)['status'],403); self.assertEqual(before,self.grade())
+    def test_12_registrar_enroll(self):
+        _,c,t=self.login('registrar'); self.assertEqual(self.post('/enroll',c,t,student_id=1,course_id=2)['status'],303)
+    def test_13_registrar_grade_denied(self):
+        _,c,t=self.login('registrar'); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=2)['status'],403)
+    def test_14_auditor_reads_log(self):
+        _,c,_=self.login('auditor'); self.assertEqual(self.request('/audit',cookie=c)['status'],200)
+    def test_15_auditor_cannot_change_student(self):
+        _,c,t=self.login('auditor'); self.assertEqual(self.post('/students/1',c,t,email='a@example.org')['status'],403)
+    def test_16_admin_assign_role_logged(self):
+        _,c,t=self.login('admin'); self.assertEqual(self.post('/admin/role',c,t,user_id=7,role='auditor',action='assign')['status'],303)
+        with app.connect() as db: self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='role_assign' AND result='success' AND target='user:7'").fetchone())
+    def test_17_admin_no_grades(self):
+        _,c,_=self.login('admin'); self.assertEqual(self.request('/students/1',cookie=c)['status'],403)
+    def test_18_sql_injection(self): self.assertEqual(self.login("' OR 1=1 --",'wrong')[0]['status'],401)
+    def test_19_xss_output_encoding(self):
+        _,c,t=self.login('registrar'); self.assertEqual(self.post('/students/1',c,t,name='<script>alert(1)</script>',email='safe@example.org')['status'],303)
+        body=self.request('/students/1',cookie=c)['body']; self.assertNotIn('<script>alert(1)</script>',body); self.assertIn('&lt;script&gt;',body)
+    def test_20_denial_audit(self):
+        _,c,t=self.login(); self.post('/grade',c,t,student_id=1,course_id=1,grade=1)
+        with app.connect() as db: self.assertTrue(db.execute("SELECT 1 FROM audit WHERE actor='alice' AND event='grade_modify' AND result='denied'").fetchone())
+    def test_21_csrf(self):
+        _,c,_=self.login('lecturer'); self.assertEqual(self.post('/grade',c,'wrong',student_id=1,course_id=1,grade=1)['status'],403)
+    def test_22_audit_append_only(self):
+        with app.connect() as db:
+            with self.assertRaises(sqlite3.IntegrityError): db.execute('DELETE FROM audit')
+    def test_23_invalid_grade(self):
+        _,c,t=self.login('lecturer'); self.assertEqual(self.post('/grade',c,t,student_id=1,course_id=1,grade=11)['status'],400)
+    def test_24_disabled_session_revoked(self):
+        _,bob,_=self.login('bob'); _,admin,t=self.login('admin'); self.assertEqual(self.post('/admin/disable',admin,t,user_id=2)['status'],303); self.assertEqual(self.request('/students/2',cookie=bob)['status'],303)
+    def test_25_multi_role_grants_scoped_access(self):
+        _,admin,t=self.login('admin'); self.post('/admin/role',admin,t,user_id=6,role='registrar',action='assign')
+        _,c,csrf=self.login('admin'); self.assertEqual(self.request('/students/1',cookie=c)['status'],200)
+        self.assertEqual(self.post('/grade',c,csrf,student_id=1,course_id=1,grade=1)['status'],403)
+    def test_26_explicit_ownership(self):
+        _,c,t=self.login('alice'); self.assertEqual(self.post('/students/2',c,t,email='hacker@example.org')['status'],403)
+    def test_27_audit_no_secrets(self):
+        with app.connect() as db: text=' '.join(str(tuple(x)) for x in db.execute('SELECT * FROM audit'))
+        self.assertNotIn('Example-Password-2026',text); self.assertNotIn('pbkdf2_sha256',text)
+if __name__=='__main__': unittest.main(verbosity=2)

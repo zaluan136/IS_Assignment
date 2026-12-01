@@ -221,9 +221,11 @@ def application(env, start_response):
                     available=db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('progress_marks','attendance')").fetchone()[0]==2
                     if available:
                         marks=db.execute('SELECT mark1,mark2 FROM progress_marks WHERE student_id=? AND course_id=?',(sid,cid)).fetchone()
+                        has_exam=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='final_exam'").fetchone()
+                        exam=db.execute('SELECT score FROM final_exam WHERE student_id=? AND course_id=?',(sid,cid)).fetchone() if has_exam else None
                         sessions=db.execute('SELECT lesson_date,week,status FROM attendance WHERE student_id=? AND course_id=? ORDER BY lesson_date',(sid,cid)).fetchall()
                         show=lambda value: 'Chưa có' if value is None else esc(value)
-                        content+='<div class="grade-detail"><section class="card"><div class="card-heading">Quá trình 1</div><span class="grade-value">'+show(marks['mark1'] if marks else None)+'</span></section><section class="card"><div class="card-heading">Giữa kỳ (QT2)</div><span class="grade-value">'+show(marks['mark2'] if marks else None)+'</span></section></div><section class="card"><div class="card-heading">Điểm danh theo buổi</div>'
+                        content+='<div class="grade-detail"><section class="card"><div class="card-heading">Quá trình 1</div><span class="grade-value">'+show(marks['mark1'] if marks else None)+'</span></section><section class="card"><div class="card-heading">Giữa kỳ (QT2)</div><span class="grade-value">'+show(marks['mark2'] if marks else None)+'</span></section><section class="card"><div class="card-heading">Cuối kỳ</div><span class="grade-value">'+show(exam['score'] if exam else None)+'</span></section></div><section class="card"><div class="card-heading">Điểm danh theo buổi</div>'
                         content+=('<div class="table-wrap"><table><tr><th>Tuần</th><th>Ngày học</th><th>Trạng thái</th></tr>'+''.join('<tr><td>'+str(r['week'])+'</td><td>'+esc(r['lesson_date'])+'</td><td>'+('Có mặt' if r['status']=='present' else 'Vắng mặt')+'</td></tr>' for r in sessions)+'</table></div>' if sessions else '<p>Chưa có dữ liệu điểm danh.</p>')+'</section>'
                     else: content+='<p>Chạy cập nhật cơ sở dữ liệu để sử dụng điểm quá trình và điểm danh.</p>'
                     return respond(start_response,200,page('My course',content))
@@ -247,10 +249,11 @@ def application(env, start_response):
                 common='<input type="hidden" name="course_id" value="'+str(cid)+'"><select name="student_id" aria-label="Sinh viên">'+student_options+'</select>'
                 progress=common+'<input type="number" name="mark1" min="0" max="10" step="0.1" placeholder="Quá trình 1" required><input type="number" name="mark2" min="0" max="10" step="0.1" placeholder="Giữa kỳ (QT2)" required>'
                 attendance_fields=common+'<input type="date" name="lesson_date" aria-label="Ngày học" required><input type="number" name="week" min="1" max="52" placeholder="Tuần" required><select name="status" aria-label="Trạng thái"><option value="present">Có mặt</option><option value="absent">Vắng mặt</option></select>'
-                panel+='<section class="card"><div class="card-heading">Điểm quá trình</div>'+form('/progress',csrf,progress,'Lưu điểm quá trình')+'</section><section class="card"><div class="card-heading">Điểm danh theo buổi</div>'+form('/attendance',csrf,attendance_fields,'Lưu điểm danh')+'</section>'
+                exam_fields=common+'<input type="number" name="score" min="0" max="10" step="0.1" placeholder="Điểm cuối kỳ" required>'
+                panel+='<section class="card"><div class="card-heading">Điểm quá trình và giữa kỳ</div>'+form('/progress',csrf,progress,'Lưu điểm quá trình')+'</section><section class="card"><div class="card-heading">Điểm danh theo buổi</div>'+form('/attendance',csrf,attendance_fields,'Lưu điểm danh')+'</section>'+('<section class="card"><div class="card-heading">Điểm cuối kỳ</div>'+form('/final-exam',csrf,exam_fields,'Lưu điểm cuối kỳ')+'</section>' if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='final_exam'").fetchone() else '<p>Cần chạy cập nhật cơ sở dữ liệu để nhập điểm cuối kỳ.</p>')
             return respond(start_response,200,page('Course roster',panel))
-        if path in ('/progress','/attendance') and method=='POST':
-            student=data.get('student_id',''); course=data.get('course_id',''); event='progress_update' if path=='/progress' else 'attendance_update'
+        if path in ('/progress','/attendance','/final-exam') and method=='POST':
+            student=data.get('student_id',''); course=data.get('course_id',''); event={'/progress':'progress_update','/attendance':'attendance_update','/final-exam':'final_exam_update'}[path]
             if not student.isdigit() or not course.isdigit(): return respond(start_response,400,'Invalid IDs')
             sid,cid=int(student),int(course); target=f'course:{cid}/student:{sid}'
             if 'lecturer' not in roles or not db.execute('SELECT 1 FROM courses WHERE id=? AND lecturer_id=?',(cid,uid)).fetchone(): return deny(event,target)
@@ -260,6 +263,11 @@ def application(env, start_response):
                 except ValueError: return respond(start_response,400,'Invalid marks')
                 if not 0<=m1<=10 or not 0<=m2<=10: return respond(start_response,400,'Invalid marks')
                 db.execute('INSERT INTO progress_marks VALUES(?,?,?,?) ON CONFLICT(student_id,course_id) DO UPDATE SET mark1=excluded.mark1,mark2=excluded.mark2',(sid,cid,m1,m2))
+            elif path=='/final-exam':
+                try: score=float(data.get('score',''))
+                except ValueError: return respond(start_response,400,'Invalid score')
+                if not 0<=score<=10: return respond(start_response,400,'Invalid score')
+                db.execute('INSERT INTO final_exam VALUES(?,?,?) ON CONFLICT(student_id,course_id) DO UPDATE SET score=excluded.score',(sid,cid,score))
             else:
                 day=data.get('lesson_date',''); week=data.get('week',''); status=data.get('status','')
                 try: parsed=date.fromisoformat(day)

@@ -56,6 +56,12 @@ class SecurityTests(unittest.TestCase):
         with app.connect() as db:
             self.assertEqual(db.execute('SELECT mark1 FROM progress_marks WHERE student_id=1 AND course_id=1').fetchone()[0],8)
             self.assertTrue(db.execute("SELECT 1 FROM audit WHERE event='attendance_update' AND result='denied'").fetchone())
+    def test_final_exam_scoped(self):
+        _,lecturer,csrf=self.login('GV01'); _,other,t=self.login('GV02'); _,student,_=self.login('SV01')
+        self.assertEqual(self.post('/final-exam',lecturer,csrf,student_id=1,course_id=1,score=8.5)['status'],303)
+        self.assertEqual(self.post('/final-exam',other,t,student_id=1,course_id=1,score=2)['status'],403)
+        self.assertIn('Cuối kỳ',self.request('/courses/1',cookie=student)['body'])
+        with app.connect() as db: self.assertEqual(db.execute('SELECT score FROM final_exam WHERE student_id=1 AND course_id=1').fetchone()[0],8.5)
     def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
     def test_02_wrong_password_generic(self):
         a=self.login('SV01','wrong')[0]; b=self.login('unknown','wrong')[0]

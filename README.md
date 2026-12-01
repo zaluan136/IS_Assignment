@@ -40,3 +40,7 @@ This is an educational prototype. SQLite has no database-user privilege model an
 ## Assignment submission
 
 Prepare your own 5–10 page report, screenshots, individual contribution statements, and video. Do not fabricate evidence, commits, group contributions, or instructor approval. See `SECURITY_DESIGN.md` and `TEST_PLAN.md` for starting notes.
+
+## Giao diện tiếng Việt
+
+Các tệp giao diện nằm trong `static/style.css` và `static/app.js`. Để hiển thị đúng ảnh trường và logo, đặt ảnh trường dạng JPEG tại `static/campus.jpg`, logo gốc dạng PNG tại `static/logo.png`; nếu chưa có tệp, trang sử dụng nền đỏ và chữ TDTU thay thế. Các ảnh này chưa được đưa vào repository. Giao diện tuân theo quyền đã cấp ở máy chủ; thanh điều hướng chỉ hiển thị chức năng có liên quan đến vai trò.

@@ -1,5 +1,6 @@
 """Educational university records application. Python 3.10+, standard library only."""
 import hashlib, hmac, html, os, re, secrets, sqlite3, time
+from contextvars import ContextVar
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -27,17 +28,39 @@ def audit(db, actor, event, target, result, details=''):
     db.execute('INSERT INTO audit(actor,event,target,result,details) VALUES(?,?,?,?,?)',(str(actor),event,target,result,details))
 
 def esc(value): return html.escape(str(value),quote=True)
+ui_context = ContextVar('ui_context', default=None)
+TITLES = {'University Records — Login':'Đăng nhập', 'Login failed':'Đăng nhập không thành công', 'University Records':'Tổng quan', 'Students':'Hồ sơ sinh viên', 'Student record':'Hồ sơ sinh viên', 'Courses':'Học phần', 'My course':'Học phần của tôi', 'Course roster':'Danh sách sinh viên', 'Audit log':'Nhật ký bảo mật', 'Role assignments':'Cấu hình vai trò', 'Administration':'Tài khoản và phân quyền'}
+LABELS = {'Sign in':'Đăng nhập','Log out':'Đăng xuất','Create student':'Tạo hồ sơ sinh viên','Update':'Cập nhật','Enroll student':'Đăng ký học phần','Set grade':'Cập nhật điểm','Create user':'Tạo tài khoản','Change role':'Thay đổi vai trò','Disable user':'Vô hiệu hóa','Home':'Trang chủ','Students':'Hồ sơ sinh viên','Courses':'Học phần','Audit':'Nhật ký bảo mật','Administration':'Quản trị','Access policy':'Cấu hình vai trò','Enrollments and grades':'Học phần và điểm','id':'Mã','name':'Họ và tên / Học phần','email':'Email','grade':'Điểm','lecturer_id':'Mã giảng viên','timestamp':'Thời gian','actor':'Người thực hiện','event':'Sự kiện','target':'Đối tượng','result':'Kết quả','details':'Chi tiết','username':'Tên đăng nhập','password':'Mật khẩu','disabled':'Vô hiệu hóa','role':'Vai trò','user_id':'Mã tài khoản','student_id':'Mã sinh viên','course_id':'Mã học phần','New email':'Email mới','Name':'Họ và tên','Existing user ID':'Mã tài khoản','Grade 0–10':'Điểm từ 0 đến 10'}
+def label(value): return LABELS.get(str(value),str(value))
 def page(title, content):
-    return ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+esc(title)+'</title><style>body{font:16px system-ui;max-width:1050px;margin:2rem auto;padding:0 1rem;color:#173044}a{color:#1458a0}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccd5dc;padding:.5rem;text-align:left}input,select,button{padding:.45rem;margin:.25rem}form{margin:.7rem 0}</style><h1>'+esc(title)+'</h1>'+content+'</html>').encode()
+    ctx=ui_context.get(); translated=TITLES.get(title,title)
+    header='<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(translated)+'</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js"></script></head><body>'
+    if not ctx:
+        return (header+'<main class="login"><section class="login-hero"><span>ĐẠI HỌC TÔN ĐỨC THẮNG</span><h1>HỆ THỐNG QUẢN LÝ HỒ SƠ SINH VIÊN</h1><p>Tra cứu hồ sơ, học phần và kết quả học tập theo quyền được cấp.</p></section><section class="login-main"><div class="login-card">'+('<img class="login-logo" src="/static/logo.png" alt="Logo Đại học Tôn Đức Thắng">' if (ROOT/'static/logo.png').is_file() else '<span class="badge">UNIVERSITY RECORDS</span>')+'<h2>'+esc(translated)+'</h2><p>Vui lòng đăng nhập để tiếp tục.</p>'+content+'</div></section></main></body></html>').encode()
+    roles=ctx['roles']; path=ctx['path']; links=[('/','Tổng quan')]
+    if roles & {'student','registrar'}: links.append(('/students','Hồ sơ sinh viên'))
+    if roles & {'student','registrar','lecturer'}: links.append(('/courses','Học phần'))
+    if 'auditor' in roles: links.extend([('/audit','Nhật ký bảo mật'),('/policy','Cấu hình vai trò')])
+    if 'admin' in roles: links.append(('/admin','Tài khoản và phân quyền'))
+    nav=''.join('<a class="'+('active' if path==url else '')+'" href="'+url+'">'+esc(text)+'</a>' for url,text in links)
+    names={'student':'Sinh viên','lecturer':'Giảng viên','registrar':'Giáo vụ','auditor':'Kiểm toán','admin':'Quản trị'}
+    role_text=', '.join(names[x] for x in sorted(roles))
+    top='<header class="topbar"><div class="brand">'+('<img class="logo" src="/static/logo.png" alt="Logo Đại học Tôn Đức Thắng">' if (ROOT/'static/logo.png').is_file() else '<span class="brand-mark">TDTU</span>')+'<span>ĐẠI HỌC TÔN ĐỨC THẮNG<small>HỆ THỐNG QUẢN LÝ HỒ SƠ SINH VIÊN</small></span></div><div class="account">'+esc(ctx['user'])+' · '+esc(role_text)+'</div></header>'
+    sidebar='<aside class="sidebar"><div class="sidebar-label">Điều hướng</div>'+nav+form('/logout',ctx['csrf'],'','Log out')+'</aside>'
+    return (header+top+'<div class="layout">'+sidebar+'<main class="content"><div class="eyebrow">Hệ thống quản lý hồ sơ sinh viên</div><h1>'+esc(translated)+'</h1>'+content+'</main></div></body></html>').encode()
 def form(action, csrf, fields, label):
-    return '<form method="post" action="'+esc(action)+'"><input type="hidden" name="csrf" value="'+esc(csrf)+'">'+fields+' <button>'+esc(label)+'</button></form>'
+    return '<form method="post" action="'+esc(action)+'"><input type="hidden" name="csrf" value="'+esc(csrf)+'">'+fields+' <button>'+esc(LABELS.get(label,label))+'</button></form>'
 def field(name, placeholder='', typ='text'):
-    return '<input name="'+esc(name)+'" type="'+esc(typ)+'"'+(' step="any"' if name=='grade' else '')+' placeholder="'+esc(placeholder or name)+'" required>'
+    return '<input name="'+esc(name)+'" type="'+esc(typ)+'"'+(' step="any"' if name=='grade' else '')+' placeholder="'+esc(LABELS.get(placeholder or name,placeholder or name))+'" aria-label="'+esc(LABELS.get(placeholder or name,placeholder or name))+'" required>'
 def table(rows, columns):
-    return '<table><tr>'+''.join('<th>'+esc(c)+'</th>' for c in columns)+'</tr>'+''.join('<tr>'+''.join('<td>'+esc(row[c])+'</td>' for c in columns)+'</tr>' for row in rows)+'</table>'
+    return '<div class="table-wrap"><table><tr>'+''.join('<th>'+esc(label(c))+'</th>' for c in columns)+'</tr>'+''.join('<tr>'+''.join('<td>'+esc(row[c])+'</td>' for c in columns)+'</tr>' for row in rows)+'</table></div>'
 
 def application(env, start_response):
     db=None
+    ui_context.set(None)
+    if env.get('PATH_INFO') in ('/static/style.css','/static/app.js','/static/campus.jpg','/static/logo.png') and (ROOT/'static'/env['PATH_INFO'].rsplit('/',1)[-1]).is_file() and env.get('REQUEST_METHOD') == 'GET':
+        name=env['PATH_INFO'].rsplit('/',1)[-1]; data=(ROOT/'static'/name).read_bytes()
+        start_response('200 OK',[('Content-Type','text/css; charset=utf-8' if name.endswith('.css') else ('application/javascript; charset=utf-8' if name.endswith('.js') else ('image/jpeg' if name.endswith('.jpg') else 'image/png'))),('Content-Length',str(len(data))),('X-Content-Type-Options','nosniff')]); return [data]
     try:
         db=connect(); method=env.get('REQUEST_METHOD','GET'); path=env.get('PATH_INFO','/')
         if method not in ('GET','POST'): return respond(start_response,405,'Method not allowed')
@@ -62,7 +85,7 @@ def application(env, start_response):
             valid=verify_password(password,row['password_hash'] if row else DUMMY_HASH)
             if not row or not valid or row['disabled']:
                 audit(db,'anonymous','login','account','denied'); db.commit()
-                return respond(start_response,401,page('Login failed','Invalid username or password. <a href="/login">Try again</a>'))
+                return respond(start_response,401,page('Login failed','Tên đăng nhập hoặc mật khẩu không đúng. <a href="/login">Thử lại</a>'))
             token=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
             db.execute('INSERT INTO sessions VALUES(?,?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),row['id'],csrf,int(time.time())+3600*8))
             audit(db,name,'login','account','success'); db.commit()
@@ -70,6 +93,7 @@ def application(env, start_response):
             return redirect(start_response,'/',[('Set-Cookie',cookie_value)])
         if not session: return redirect(start_response,'/login')
         if method=='POST' and not hmac.compare_digest(data.get('csrf',''),csrf): return respond(start_response,403,'Invalid CSRF token')
+        ui_context.set({'user':user,'roles':roles,'csrf':csrf,'path':path})
         if path=='/logout' and method=='POST':
             db.execute('DELETE FROM sessions WHERE token_hash=?',(token_hash,)); audit(db,user,'logout','session','success'); db.commit()
             return redirect(start_response,'/login',[('Set-Cookie','session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')])
@@ -78,8 +102,9 @@ def application(env, start_response):
         def student_access(sid):
             return 'registrar' in roles or ('student' in roles and db.execute('SELECT 1 FROM students WHERE id=? AND user_id=?',(sid,uid)).fetchone())
         if path=='/' and method=='GET':
-            links='<p>Signed in as <b>'+esc(user)+'</b> | Roles: '+esc(', '.join(sorted(roles)))+'</p><p><a href="/">Home</a> · <a href="/students">Students</a> · <a href="/courses">Courses</a> · <a href="/audit">Audit</a> · <a href="/admin">Administration</a></p>'
-            return respond(start_response,200,page('University Records',links+form('/logout',csrf,'','Log out')+'<p>Access is enforced on the server.</p>'))
+            role_names={'student':'Sinh viên','lecturer':'Giảng viên','registrar':'Giáo vụ','auditor':'Kiểm toán','admin':'Quản trị'}
+            welcome='<div class="panel"><span class="badge">'+esc(', '.join(role_names[r] for r in sorted(roles)))+'</span><h2>Xin chào, '+esc(user)+'</h2><p>Chọn một chức năng trong thanh điều hướng để bắt đầu.</p></div>'
+            return respond(start_response,200,page('University Records',welcome))
         if path=='/students' and method=='GET':
             if 'registrar' in roles: rows=db.execute('SELECT id,name,email FROM students').fetchall()
             elif 'student' in roles: rows=db.execute('SELECT id,name,email FROM students WHERE user_id=?',(uid,)).fetchall()
@@ -179,7 +204,7 @@ def application(env, start_response):
 def respond(start,status,body,headers=None):
     if isinstance(body,str): body=page(str(status),esc(body))
     names={200:'OK',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',405:'Method Not Allowed',413:'Payload Too Large',500:'Internal Server Error'}
-    start(f'{status} {names[status]}',[('Content-Type','text/html; charset=utf-8'),('Content-Length',str(len(body))),('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")]+(headers or [])); return [body]
+    start(f'{status} {names[status]}',[('Content-Type','text/html; charset=utf-8'),('Content-Length',str(len(body))),('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")]+(headers or [])); return [body]
 def redirect(start,path,headers=None):
     start('303 See Other',[('Location',path),('Cache-Control','no-store')]+(headers or [])); return [b'']
 if __name__=='__main__':

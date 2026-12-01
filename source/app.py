@@ -55,6 +55,7 @@ def page(title, content):
     roles=ctx['roles']; path=ctx['path']; links=[('/','Tổng quan','home')]
     if roles & {'student','registrar'}: links.append(('/students','Hồ sơ sinh viên','users'))
     if roles & {'student','registrar','lecturer'}: links.append(('/courses','Môn được phân công' if 'lecturer' in roles and 'student' not in roles else 'Học phần','book'))
+    if 'lecturer' in roles: links.append(('/profile','Hồ sơ giảng viên','user'))
     if 'auditor' in roles: links.extend([('/audit','Nhật ký bảo mật','shield'),('/policy','Cấu hình truy cập','settings')])
     if 'admin' in roles: links.append(('/admin','Tài khoản và vai trò','settings'))
     nav=''.join('<a class="nav-link '+('active' if path==url else '')+'" href="'+url+'">'+icon(i)+'<span>'+esc(text)+'</span></a>' for url,text,i in links)
@@ -107,7 +108,9 @@ def application(env, start_response):
             cookie_value='session='+token+'; Path=/; HttpOnly; SameSite=Strict'+('; Secure' if os.environ.get('COOKIE_SECURE')=='1' else '')
             return redirect(start_response,'/',[('Set-Cookie',cookie_value)])
         if not session: return redirect(start_response,'/login')
-        if method=='POST' and not hmac.compare_digest(data.get('csrf',''),csrf): return respond(start_response,403,'Invalid CSRF token')
+        if method=='POST' and not hmac.compare_digest(data.get('csrf',''),csrf):
+            if path=='/grade': audit(db,user,'grade_modify','grade','denied','invalid CSRF'); db.commit()
+            return respond(start_response,403,'Invalid CSRF token')
         display_name=user
         if 'student' in roles:
             profile=db.execute('SELECT name FROM students WHERE user_id=?',(uid,)).fetchone()
@@ -117,6 +120,13 @@ def application(env, start_response):
             lecturer=db.execute('SELECT * FROM lecturers WHERE user_id=?',(uid,)).fetchone()
             if lecturer: display_name=lecturer['name']
         ui_context.set({'user':user,'display_name':display_name,'roles':roles,'csrf':csrf,'path':path})
+        if path=='/profile' and method=='GET':
+            if 'lecturer' not in roles: return respond(start_response,403,'Forbidden')
+            if not lecturer: return respond(start_response,404,'Not found')
+            email=lecturer['email'] if 'email' in lecturer.keys() else ''
+            phone=lecturer['phone'] if 'phone' in lecturer.keys() else ''
+            content='<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / HỒ SƠ</span><h2>Hồ sơ giảng viên</h2><p>Thông tin tài khoản giảng viên</p></div></div><div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(lecturer['name'][:1])+'</div><div><strong>'+esc(lecturer['name'])+'</strong><p>Mã giảng viên: '+esc(user)+'</p><span class="badge">Giảng viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(email or 'Chưa cập nhật')+'</p><p>Số điện thoại: '+esc(phone or 'Chưa cập nhật')+'</p><p class="muted">Liên hệ quản trị viên để cập nhật thông tin.</p></section></div>'
+            return respond(start_response,200,page('Hồ sơ giảng viên',content))
         if path=='/logout' and method=='POST':
             db.execute('DELETE FROM sessions WHERE token_hash=?',(token_hash,)); audit(db,user,'logout','session','success'); db.commit()
             return redirect(start_response,'/login',[('Set-Cookie','session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')])
@@ -131,7 +141,7 @@ def application(env, start_response):
                 if student:
                     has_new='code' in {row['name'] for row in db.execute('PRAGMA table_info(courses)')}
                     enrollments=db.execute('SELECT '+('c.code,c.name,c.credits,e.grade' if has_new else 'c.id,c.name,e.grade')+' FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(student['id'],)).fetchall()
-                    panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+esc(user)+'</p>'+('<p>Ngành: '+esc(student['major'])+'<br>Khoa: '+esc(student['faculty'])+'</p>' if 'major' in student.keys() else '')+'<span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p>'+('<p>Số điện thoại: '+esc(student['phone'])+'</p>' if 'phone' in student.keys() else '')+'<a class="outline-button" href="/students/'+str(student['id'])+'">'+icon('edit')+' Chỉnh sửa liên hệ</a></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['code','name','credits','grade'] if has_new else ['id','name','grade']))
+                    panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">'+icon('user')+' Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+esc(user)+'</p>'+('<p>Ngành: '+esc(student['major'])+'<br>Khoa: '+esc(student['faculty'])+'</p>' if 'major' in student.keys() else '')+'<span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">'+icon('mail')+' Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p>'+('<p>Số điện thoại: '+esc(student['phone'])+'</p>' if 'phone' in student.keys() else '')+'<p class="muted">Liên hệ quản trị viên để cập nhật thông tin.</p></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['code','name','credits','grade'] if has_new else ['id','name','grade']))
                 else: panels.append('<div class="panel">Tài khoản chưa được liên kết với hồ sơ sinh viên.</div>')
             if 'lecturer' in roles:
                 has_code='code' in {row['name'] for row in db.execute('PRAGMA table_info(courses)')}
@@ -175,18 +185,24 @@ def application(env, start_response):
             row=db.execute('SELECT id,name,email FROM students WHERE id=?',(sid,)).fetchone()
             if not row: return respond(start_response,404,'Not found')
             if method=='POST':
-                email=data.get('email','').strip(); name=data.get('name',row['name']).strip() if 'registrar' in roles else row['name']
+                if 'registrar' not in roles or 'email' in data: return deny('student_update',target)
+                email=row['email']; name=data.get('name',row['name']).strip()
                 if not name or len(name)>100 or len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email): return respond(start_response,400,'Invalid student data')
                 db.execute('UPDATE students SET name=?,email=? WHERE id=?',(name,email,sid)); audit(db,user,'student_update',target,'success'); db.commit(); return redirect(start_response,path)
             grades=db.execute('SELECT c.id,c.name,e.grade FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(sid,)).fetchall()
-            inputs=(field('name','Name') if 'registrar' in roles else '')+field('email','New email','email')
-            return respond(start_response,200,page('Student record','<p><a href="/">Home</a></p>'+table([row],['id','name','email'])+'<h2>Enrollments and grades</h2>'+table(grades,['id','name','grade'])+form(path,csrf,inputs,'Update')))
+            inputs=field('name','Name') if 'registrar' in roles else ''
+            return respond(start_response,200,page('Student record','<p><a href="/">Home</a></p>'+table([row],['id','name','email'])+'<h2>Enrollments and grades</h2>'+table(grades,['id','name','grade'])+(form(path,csrf,inputs,'Update') if 'registrar' in roles else '')))
         if path=='/courses' and method=='GET':
-            if 'registrar' in roles: rows=db.execute('SELECT id,name,lecturer_id FROM courses').fetchall()
-            elif 'lecturer' in roles: rows=db.execute('SELECT id,name,lecturer_id FROM courses WHERE lecturer_id=?',(uid,)).fetchall()
-            elif 'student' in roles: rows=db.execute('SELECT c.id,c.name,c.lecturer_id FROM courses c JOIN enrollments e ON e.course_id=c.id JOIN students s ON s.id=e.student_id WHERE s.user_id=?',(uid,)).fetchall()
+            columns={r['name'] for r in db.execute('PRAGMA table_info(courses)')}
+            extra=',c.code,c.credits' if 'code' in columns else ''
+            if 'registrar' in roles: rows=db.execute('SELECT c.id,c.name,c.lecturer_id'+extra+' FROM courses c').fetchall()
+            elif 'lecturer' in roles: rows=db.execute('SELECT c.id,c.name,c.lecturer_id'+extra+' FROM courses c WHERE c.lecturer_id=?',(uid,)).fetchall()
+            elif 'student' in roles: rows=db.execute('SELECT c.id,c.name,c.lecturer_id'+extra+' FROM courses c JOIN enrollments e ON e.course_id=c.id JOIN students s ON s.id=e.student_id WHERE s.user_id=?',(uid,)).fetchall()
             else: return deny()
-            return respond(start_response,200,page('Courses','<p><a href="/">Home</a></p>'+''.join('<p><a href="/courses/'+str(r['id'])+'">'+esc(r['name'])+'</a></p>' for r in rows)+(form('/enroll',csrf,field('student_id',typ='number')+field('course_id',typ='number'),'Enroll student') if 'registrar' in roles else '')))
+            items=''.join('<article class="subject-card"><div class="subject-card-top"><span class="subject-icon">'+icon('book')+'</span><span class="subject-code">'+esc(r['code'] if 'code' in r.keys() else 'HP'+str(r['id']))+'</span></div><h3>'+esc(r['name'])+'</h3><p>'+((str(r['credits'])+' tín chỉ · ') if 'credits' in r.keys() else '')+('Học phần được phân công' if 'lecturer' in roles else 'Thông tin học phần')+'</p><a class="subject-action" href="/courses/'+str(r['id'])+'">'+('Xem danh sách & nhập điểm' if 'lecturer' in roles else 'Xem chi tiết')+'</a></article>' for r in rows)
+            body='<div class="dashboard-head"><div><span class="breadcrumb">TRANG CHỦ / HỌC PHẦN</span><h2>'+('Môn học được phân công' if 'lecturer' in roles else 'Học phần của tôi')+'</h2><p>Thông tin các học phần theo quyền truy cập của bạn.</p></div><span class="status-chip">'+str(len(rows))+' học phần</span></div><div class="subject-grid">'+items+'</div>'
+            if 'registrar' in roles: body+='<section class="card"><div class="card-heading">Đăng ký học phần</div>'+form('/enroll',csrf,field('student_id',typ='number')+field('course_id',typ='number'),'Enroll student')+'</section>'
+            return respond(start_response,200,page('Courses',body))
         match=re.fullmatch(r'/courses/(\d+)',path)
         if match and method=='GET':
             cid=int(match.group(1)); allowed='registrar' in roles or ('lecturer' in roles and db.execute('SELECT 1 FROM courses WHERE id=? AND lecturer_id=?',(cid,uid)).fetchone())
@@ -234,22 +250,30 @@ def application(env, start_response):
         if path=='/admin' and method=='GET':
             if 'admin' not in roles: return deny()
             rows=db.execute('SELECT id,username,disabled FROM users ORDER BY id').fetchall()
-            return respond(start_response,200,page('Administration','<p><a href="/">Home</a></p>'+table(rows,['id','username','disabled'])+form('/admin/user',csrf,field('username')+field('password',typ='password'),'Create user')+form('/admin/role',csrf,field('user_id',typ='number')+field('role')+'<select name="action"><option>assign</option><option>remove</option></select>','Change role')+form('/admin/disable',csrf,field('user_id',typ='number'),'Disable user')))
+            return respond(start_response,200,page('Administration','<p><a href="/">Home</a></p>'+table(rows,['id','username','disabled'])+form('/admin/user',csrf,field('username')+field('password',typ='password'),'Create user')+form('/admin/role',csrf,field('user_id',typ='number')+field('role')+'<select name="action"><option>assign</option><option>remove</option></select>','Change role')+form('/admin/disable',csrf,field('user_id',typ='number'),'Disable user')+'<h2>Cập nhật email tài khoản</h2>'+form('/admin/email',csrf,field('user_id',typ='number')+field('email',typ='email'),'Cập nhật email')))
         if path.startswith('/admin/') and method=='POST':
             if 'admin' not in roles: return deny()
-            if path=='/admin/user':
+            if path=='/admin/email':
+                target=data.get('user_id',''); email=data.get('email','').strip()
+                if not target.isdigit() or len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email): return respond(start_response,400,'Invalid email')
+                sid=int(target); student=db.execute('UPDATE students SET email=? WHERE user_id=?',(email,sid)); teacher=db.execute('UPDATE lecturers SET email=? WHERE user_id=?',(email,sid))
+                if not student.rowcount and not teacher.rowcount: return respond(start_response,404,'Profile not found')
+                audit(db,user,'contact_update','user:'+target,'success')
+            elif path=='/admin/user':
                 name=data.get('username',''); password=data.get('password','')
                 if not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}',name) or not 8<=len(password)<=1024: return respond(start_response,400,'Invalid username or password')
                 db.execute('INSERT INTO users(username,password_hash) VALUES(?,?)',(name,hash_password(password))); audit(db,user,'user_create','user:'+name,'success')
             elif path=='/admin/role':
                 role=data.get('role',''); action=data.get('action',''); target=data.get('user_id','')
                 if role not in ROLES or action not in ('assign','remove') or not target.isdigit(): return respond(start_response,400,'Invalid role assignment')
+                if int(target)==uid: return deny('role_'+action,'user:'+target)
                 if action=='assign': db.execute('INSERT INTO roles VALUES(?,?)',(int(target),role))
                 else: db.execute('DELETE FROM roles WHERE user_id=? AND role=?',(int(target),role))
                 audit(db,user,'role_'+action,'user:'+target,'success','role='+role)
             elif path=='/admin/disable':
                 target=data.get('user_id','')
                 if not target.isdigit(): return respond(start_response,400,'Invalid user ID')
+                if int(target)==uid: return deny('user_disable','user:'+target)
                 updated=db.execute('UPDATE users SET disabled=1 WHERE id=?',(int(target),))
                 if not updated.rowcount: return respond(start_response,404,'User not found')
                 db.execute('DELETE FROM sessions WHERE user_id=?',(int(target),)); audit(db,user,'user_disable','user:'+target,'success')

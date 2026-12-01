@@ -25,7 +25,7 @@ Windows PowerShell: `$env:DEMO_PASSWORD='@Test123'`, then run `python source/ini
 | KT01 | Auditor | Audit and role configuration |
 | QT01 | Administrator | Accounts and roles |
 
-A student can update their own email. A registrar can create students and enroll them. A lecturer may change grades only in assigned courses. Admins can create/disable users and assign/remove roles. Admin does not imply access to grades. Multiple roles combine scoped permissions. Auditor can view audit events and role assignments.
+Only an administrator can update a student or lecturer email through the administration page. A registrar can create students and enroll them. A lecturer may change grades only in assigned courses. Admins can create/disable users and assign/remove roles. Admin does not imply access to grades. Multiple roles combine scoped permissions. Auditor can view audit events and role assignments.
 
 ## Tests
 

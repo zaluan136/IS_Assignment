@@ -30,7 +30,7 @@ flowchart LR
 | Operation | Student | Lecturer | Registrar | Auditor | Administrator |
 | --- | --- | --- | --- | --- | --- |
 | Read profile and grades | Own | Assigned course roster | All | Deny | Deny |
-| Update student contact | Own | Deny | All | Deny | Deny |
+| Update student or lecturer email | Deny | Deny | Deny | Deny | Allow |
 | Create/update student profile | Deny | Deny | Allow | Deny | Deny |
 | Read roster | Deny | Assigned course | All | Deny | Deny |
 | Create enrollment | Deny | Deny | Allow | Deny | Deny |
@@ -50,3 +50,6 @@ A user with multiple roles receives the union of grants and each grant retains i
 | No encryption of data and backups at rest | Medium | High | High | Encrypt storage and backups, manage keys separately | No |
 | No pre-authentication login CSRF | Low | Medium | Medium | Add pre-auth CSRF token and Origin validation | No |
 | Conflicting roles allowed | Medium | High | High | Separation-of-duties policy and dual approval | No |
+
+## Policy adjustment
+Only administrators may update student and lecturer email through the dedicated contact endpoint. Students and lecturers have read-only access to their own contact information. A registrar may update student names but not email. Administrators may not change their own roles or disable their own account; other administrators can still grant powerful roles, so independent approval and separation of duties remain necessary. Shared demo passwords, no MFA or rate limiting, SQLite file-level privileges, and local development server remain significant risks. No system can guarantee absolute security.

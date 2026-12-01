@@ -32,6 +32,19 @@ class SecurityTests(unittest.TestCase):
             totals=db.execute('SELECT student_id, SUM(grade) FROM enrollments GROUP BY student_id ORDER BY student_id').fetchall()
             self.assertEqual([tuple(row) for row in totals],[(1,32.0),(2,32.0),(3,32.0)])
             self.assertEqual(db.execute('SELECT COUNT(*) FROM courses WHERE lecturer_id IN (3,7)').fetchone()[0],4)
+    def test_email_admin_only(self):
+        _,student,st=self.login('SV01'); _,teacher,tt=self.login('GV01'); _,admin,at=self.login('QT01')
+        self.assertEqual(self.post('/students/1',student,st,email='x@example.org')['status'],403)
+        self.assertEqual(self.post('/admin/email',teacher,tt,user_id=1,email='x@example.org')['status'],403)
+        self.assertEqual(self.post('/admin/email',admin,at,user_id=1,email='updated@example.org')['status'],303)
+        with app.connect() as db: self.assertEqual(db.execute('SELECT email FROM students WHERE id=1').fetchone()[0],'updated@example.org')
+    def test_lecturer_profile(self):
+        _,cookie,_=self.login('GV01'); response=self.request('/profile',cookie=cookie)
+        self.assertEqual(response['status'],200); self.assertIn('Huỳnh Thị A',response['body'])
+    def test_admin_cannot_grant_own_role(self):
+        _,cookie,csrf=self.login('QT01')
+        self.assertEqual(self.post('/admin/role',cookie,csrf,user_id=6,role='lecturer',action='assign')['status'],403)
+        self.assertEqual(self.post('/admin/disable',cookie,csrf,user_id=6)['status'],403)
     def test_01_correct_login(self): self.assertEqual(self.login()[0]['status'],303)
     def test_02_wrong_password_generic(self):
         a=self.login('SV01','wrong')[0]; b=self.login('unknown','wrong')[0]
@@ -74,7 +87,7 @@ class SecurityTests(unittest.TestCase):
         _,c,_=self.login('QT01'); self.assertEqual(self.request('/students/1',cookie=c)['status'],403)
     def test_18_sql_injection(self): self.assertEqual(self.login("' OR 1=1 --",'wrong')[0]['status'],401)
     def test_19_xss_output_encoding(self):
-        _,c,t=self.login('GVU01'); self.assertEqual(self.post('/students/1',c,t,name='<script>alert(1)</script>',email='safe@example.org')['status'],303)
+        _,c,t=self.login('GVU01'); self.assertEqual(self.post('/students/1',c,t,name='<script>alert(1)</script>')['status'],303)
         body=self.request('/students/1',cookie=c)['body']; self.assertNotIn('<script>alert(1)</script>',body); self.assertIn('&lt;script&gt;',body)
     def test_20_denial_audit(self):
         _,c,t=self.login(); self.post('/grade',c,t,student_id=1,course_id=1,grade=1)
@@ -89,7 +102,8 @@ class SecurityTests(unittest.TestCase):
     def test_24_disabled_session_revoked(self):
         _,bob,_=self.login('SV02'); _,admin,t=self.login('QT01'); self.assertEqual(self.post('/admin/disable',admin,t,user_id=2)['status'],303); self.assertEqual(self.request('/students/2',cookie=bob)['status'],303)
     def test_25_multi_role_grants_scoped_access(self):
-        _,admin,t=self.login('QT01'); self.post('/admin/role',admin,t,user_id=6,role='registrar',action='assign')
+        with app.connect() as db: db.execute("INSERT INTO roles VALUES(6,'registrar')")
+        _,admin,t=self.login('QT01')
         _,c,csrf=self.login('QT01'); self.assertEqual(self.request('/students/1',cookie=c)['status'],200)
         self.assertEqual(self.post('/grade',c,csrf,student_id=1,course_id=1,grade=1)['status'],403)
     def test_26_explicit_ownership(self):

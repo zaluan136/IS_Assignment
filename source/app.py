@@ -46,7 +46,7 @@ def page(title, content):
     names={'student':'Sinh viên','lecturer':'Giảng viên','registrar':'Giáo vụ','auditor':'Kiểm toán','admin':'Quản trị'}
     role_text=', '.join(names[x] for x in sorted(roles))
     top='<header class="topbar"><div class="brand">'+('<img class="logo" src="/static/logo.png" alt="Logo Đại học Tôn Đức Thắng">' if (ROOT/'static/logo.png').is_file() else '<span class="brand-mark">TDTU</span>')+'<span>ĐẠI HỌC TÔN ĐỨC THẮNG<small>HỆ THỐNG QUẢN LÝ HỒ SƠ SINH VIÊN</small></span></div><div class="account">'+esc(ctx['user'])+' · '+esc(role_text)+'</div></header>'
-    sidebar='<aside class="sidebar"><div class="sidebar-label">Điều hướng</div>'+nav+form('/logout',ctx['csrf'],'','Log out')+'</aside>'
+    sidebar='<aside class="sidebar '+('sidebar-blue' if roles & {'registrar','auditor','admin'} and not roles & {'student','lecturer'} else '')+'"><div class="sidebar-label">Điều hướng</div>'+nav+form('/logout',ctx['csrf'],'','Log out')+'</aside>'
     return (header+top+'<div class="layout">'+sidebar+'<main class="content"><div class="eyebrow">Hệ thống quản lý hồ sơ sinh viên</div><h1>'+esc(translated)+'</h1>'+content+'</main></div></body></html>').encode()
 def form(action, csrf, fields, label):
     return '<form method="post" action="'+esc(action)+'"><input type="hidden" name="csrf" value="'+esc(csrf)+'">'+fields+' <button>'+esc(LABELS.get(label,label))+'</button></form>'
@@ -102,9 +102,32 @@ def application(env, start_response):
         def student_access(sid):
             return 'registrar' in roles or ('student' in roles and db.execute('SELECT 1 FROM students WHERE id=? AND user_id=?',(sid,uid)).fetchone())
         if path=='/' and method=='GET':
-            role_names={'student':'Sinh viên','lecturer':'Giảng viên','registrar':'Giáo vụ','auditor':'Kiểm toán','admin':'Quản trị'}
-            welcome='<div class="panel"><span class="badge">'+esc(', '.join(role_names[r] for r in sorted(roles)))+'</span><h2>Xin chào, '+esc(user)+'</h2><p>Chọn một chức năng trong thanh điều hướng để bắt đầu.</p></div>'
-            return respond(start_response,200,page('University Records',welcome))
+            panels=[]
+            if 'student' in roles:
+                student=db.execute('SELECT id,name,email FROM students WHERE user_id=?',(uid,)).fetchone()
+                if student:
+                    enrollments=db.execute('SELECT c.id,c.name,e.grade FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?',(student['id'],)).fetchall()
+                    panels.append('<h2>Sinh viên — Tổng quan</h2><div class="overview"><section class="card"><div class="card-heading">Thông tin cá nhân</div><div class="profile"><div class="avatar">'+esc(student['name'][:1])+'</div><div><strong>'+esc(student['name'])+'</strong><p>Mã sinh viên: '+str(student['id'])+'</p><span class="badge">Sinh viên</span></div></div></section><section class="card"><div class="card-heading">Thông tin liên hệ</div><p>Email: '+esc(student['email'])+'</p><a class="outline-button" href="/students/'+str(student['id'])+'">Chỉnh sửa liên hệ</a></section></div><div class="section-title"><h2>Học phần đang học và kết quả</h2><a href="/courses">Xem học phần</a></div>'+table(enrollments,['id','name','grade']))
+                else: panels.append('<div class="panel">Tài khoản chưa được liên kết với hồ sơ sinh viên.</div>')
+            if 'lecturer' in roles:
+                courses=db.execute('SELECT id,name FROM courses WHERE lecturer_id=?',(uid,)).fetchall()
+                cards=''.join('<a class="course-link" href="/courses/'+str(c['id'])+'"><strong>'+esc(c['name'])+'</strong><span>Mã học phần: '+str(c['id'])+'</span></a>' for c in courses)
+                roster=[]
+                if courses:
+                    roster=db.execute('SELECT s.id,s.name,e.grade FROM students s JOIN enrollments e ON e.student_id=s.id WHERE e.course_id=?',(courses[0]['id'],)).fetchall()
+                course_title=esc(courses[0]['name']) if courses else 'Chưa có học phần'
+                roster_link='<p><a class="outline-button" href="/courses/'+str(courses[0]['id'])+'">Mở danh sách và cập nhật điểm</a></p>' if courses else ''
+                panels.append('<h2>Giảng viên — Môn được phân công</h2><div class="teaching-grid"><section class="card"><div class="card-heading">Danh sách học phần</div>'+(cards or '<p>Chưa có học phần được phân công.</p>')+'</section><section class="card"><div class="card-heading">'+course_title+' — Danh sách sinh viên</div>'+table(roster,['id','name','grade'])+roster_link+'</section></div>')
+            if 'registrar' in roles:
+                students=db.execute('SELECT id,name,email FROM students ORDER BY id').fetchall()
+                panels.append('<div class="section-title"><h2>Giáo vụ — Hồ sơ sinh viên</h2><a href="/students">Quản lý hồ sơ</a></div>'+table(students,['id','name','email'])+'<p><a href="/courses">Quản lý đăng ký học phần</a></p>')
+            if 'auditor' in roles:
+                logs=db.execute('SELECT timestamp,actor,event,target,result FROM audit ORDER BY id DESC LIMIT 10').fetchall()
+                panels.append('<div class="section-title"><h2>Kiểm toán — Nhật ký bảo mật</h2><a href="/audit">Xem tất cả</a></div>'+table(logs,['timestamp','actor','event','target','result'])+'<p><a href="/policy">Xem cấu hình vai trò</a></p>')
+            if 'admin' in roles:
+                accounts=db.execute('SELECT id,username,disabled FROM users ORDER BY id').fetchall()
+                panels.append('<div class="section-title"><h2>Quản trị — Tài khoản người dùng</h2><a href="/admin">Quản lý tài khoản và vai trò</a></div>'+table(accounts,['id','username','disabled']))
+            return respond(start_response,200,page('University Records',''.join(panels)))
         if path=='/students' and method=='GET':
             if 'registrar' in roles: rows=db.execute('SELECT id,name,email FROM students').fetchall()
             elif 'student' in roles: rows=db.execute('SELECT id,name,email FROM students WHERE user_id=?',(uid,)).fetchall()
@@ -175,7 +198,7 @@ def application(env, start_response):
             if 'admin' not in roles: return deny()
             if path=='/admin/user':
                 name=data.get('username',''); password=data.get('password','')
-                if not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}',name) or not 12<=len(password)<=1024: return respond(start_response,400,'Invalid username or password')
+                if not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}',name) or not 8<=len(password)<=1024: return respond(start_response,400,'Invalid username or password')
                 db.execute('INSERT INTO users(username,password_hash) VALUES(?,?)',(name,hash_password(password))); audit(db,user,'user_create','user:'+name,'success')
             elif path=='/admin/role':
                 role=data.get('role',''); action=data.get('action',''); target=data.get('user_id','')

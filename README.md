@@ -7,21 +7,21 @@ Educational Python 3.10+ reference implementation; no external packages required
 In Linux/macOS, from the project directory:
 
 ```sh
-export DEMO_PASSWORD='ChangeMe-For-Demo-2026'
+export DEMO_PASSWORD='@Test123'
 python3 source/init_db.py
 python3 source/app.py
 ```
 
-Windows PowerShell: `$env:DEMO_PASSWORD='ChangeMe-For-Demo-2026'`, then run `python source/init_db.py` and `python source/app.py`. Open http://127.0.0.1:8088. All demo accounts share the chosen demo password; never reuse it. Set it to at least 12 characters. To reset, stop the server and delete `data/app.db` before initializing again. The database and environment settings must not be committed.
+Windows PowerShell: `$env:DEMO_PASSWORD='@Test123'`, then run `python source/init_db.py` and `python source/app.py`. Open http://127.0.0.1:8088. All demo accounts share the chosen demo password; never reuse it. Set it to at least 8 characters. To reset, stop the server and delete `data/app.db` before initializing again. The database and environment settings must not be committed.
 
 | Username | Role | Scope |
 | --- | --- | --- |
-| alice, bob | student | own records, student IDs 1 and 2 |
-| lecturer | lecturer | course 1 |
-| lecturer2 | lecturer | course 2 |
-| registrar | registrar | records and enrollment |
-| auditor | auditor | audit and role configuration |
-| admin | admin | accounts and roles |
+| sv01, sv02, sv03 | student | own records |
+| ly.gia.luan | lecturer | course 1 |
+| giang.vien.b | lecturer | course 2 |
+| pham.thanh.nhan | registrar | records and enrollment |
+| huynh.quoc.vuong | auditor | audit and role configuration |
+| quan.tri | admin | accounts and roles |
 
 A student can update their own email. A registrar can create students and enroll them. A lecturer may change grades only in assigned courses. Admins can create/disable users and assign/remove roles. Admin does not imply access to grades. Multiple roles combine scoped permissions. Auditor can view audit events and role assignments.
 
@@ -43,4 +43,4 @@ Prepare your own 5–10 page report, screenshots, individual contribution statem
 
 ## Giao diện tiếng Việt
 
-Các tệp giao diện nằm trong `static/style.css` và `static/app.js`. Để hiển thị đúng ảnh trường và logo, đặt ảnh trường dạng JPEG tại `static/campus.jpg`, logo gốc dạng PNG tại `static/logo.png`; nếu chưa có tệp, trang sử dụng nền đỏ và chữ TDTU thay thế. Các ảnh này chưa được đưa vào repository. Giao diện tuân theo quyền đã cấp ở máy chủ; thanh điều hướng chỉ hiển thị chức năng có liên quan đến vai trò.
+Các tệp giao diện nằm trong `static/style.css` và `static/app.js`. Để hiển thị đúng ảnh trường và logo, đặt ảnh trường dạng JPEG tại `static/campus.jpg`, logo gốc dạng PNG tại `static/logo.png`; nếu chưa có tệp, trang sử dụng nền đỏ và chữ TDTU thay thế. Logo được lấy từ trang Đại học Tôn Đức Thắng. Ảnh trường chưa đi kèm; thêm tệp campus.jpg theo hướng dẫn ở trên. Giao diện tuân theo quyền đã cấp ở máy chủ; thanh điều hướng chỉ hiển thị chức năng có liên quan đến vai trò.
